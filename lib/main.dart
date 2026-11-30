@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'services/app_config.dart';
 import 'services/storage_service.dart';
+import 'ui/widgets/fast_scroll_behavior.dart';
 import 'ui/screens/login_screen.dart';
 import 'ui/screens/main_navigation_screen.dart';
 import 'ui/theme/app_theme.dart';
@@ -67,6 +68,7 @@ class NotencloudApp extends StatelessWidget {
     return MaterialApp(
       title: 'Notencloud',
       debugShowCheckedModeBanner: false,
+      scrollBehavior: const FastScrollBehavior(),
       themeMode: ThemeMode.dark, // Default to sleek Stage Dark Mode
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,

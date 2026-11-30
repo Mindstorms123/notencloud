@@ -17,6 +17,7 @@ import '../../services/voice_matcher.dart';
 import '../theme/app_theme.dart';
 import '../widgets/annotation_canvas.dart';
 import '../widgets/annotation_toolbar.dart';
+import '../widgets/pdf_fast_scroll.dart';
 import '../widgets/voice_selector_sheet.dart';
 
 class ScoreViewerScreen extends StatefulWidget {
@@ -45,12 +46,20 @@ class ScoreViewerScreen extends StatefulWidget {
   State<ScoreViewerScreen> createState() => _ScoreViewerScreenState();
 }
 
-class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
+class _ScoreViewerScreenState extends State<ScoreViewerScreen> with TickerProviderStateMixin {
   late Song _currentSong;
   late PartFile _currentPart;
   late int _currentSetlistIndex;
 
   PdfViewerController? _pdfController;
+  late final PdfFastScroll _fastScroll;
+
+  /// Textsuche: nur für längere PDFs (Sammlungen, Partituren) angeboten.
+  static const int searchMinPages = 6;
+  PdfTextSearcher? _textSearcher;
+  bool _isSearchOpen = false;
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
   int _currentPage = 1;
   int _pageCount = 1;
 
@@ -98,6 +107,7 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
     _currentPart = widget.initialPart;
     _currentSetlistIndex = widget.setlistIndex;
     _pdfController = PdfViewerController();
+    _fastScroll = PdfFastScroll(controller: _pdfController!, vsync: this);
     _pedalSettings = widget.storageService.getPedalSettings();
     HardwareKeyboard.instance.addHandler(_handlePedalKeyEvent);
     _preparePdf();
@@ -107,11 +117,18 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
   void dispose() {
     HardwareKeyboard.instance.removeHandler(_handlePedalKeyEvent);
     _hudTimer?.cancel();
+    _fastScroll.dispose();
+    _textSearcher?.removeListener(_onSearchChanged);
+    _textSearcher?.dispose();
+    _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
   bool _handlePedalKeyEvent(KeyEvent event) {
     if (!_pedalSettings.enabled) return false;
+    // Im Suchfeld wird getippt: Tasten nicht als Pedal deuten.
+    if (_isSearchOpen && _searchFocus.hasFocus) return false;
     // Don't intercept typing when text annotation input is active
     if (_isDrawingActive && _activeTool == StrokeType.text) return false;
     if (event is! KeyDownEvent) return false;
@@ -629,7 +646,136 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
     _saveCurrentAnnotations(_currentPage, updated);
   }
 
+  void _onSearchChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _openSearch() {
+    final controller = _pdfController;
+    if (controller == null || !controller.isReady) return;
+    if (_textSearcher == null) {
+      _textSearcher = PdfTextSearcher(controller);
+      _textSearcher!.addListener(_onSearchChanged);
+    }
+    setState(() {
+      _isSearchOpen = true;
+      _isFullscreen = false;
+    });
+    _searchFocus.requestFocus();
+  }
+
+  void _closeSearch() {
+    _textSearcher?.resetTextSearch();
+    _searchController.clear();
+    _searchFocus.unfocus();
+    if (_isSearchOpen && mounted) setState(() => _isSearchOpen = false);
+  }
+
+  void _runSearch(String text) {
+    final query = text.trim();
+    if (query.length < 2) {
+      _textSearcher?.resetTextSearch();
+      return;
+    }
+    _textSearcher?.startTextSearch(query, caseInsensitive: true, startPageNumber: _currentPage);
+  }
+
+  Widget _buildSearchBar() {
+    final searcher = _textSearcher;
+    final matches = searcher?.matches.length ?? 0;
+    final index = searcher?.currentIndex;
+    final hasQuery = _searchController.text.trim().length >= 2;
+    final String status;
+    if (!hasQuery) {
+      status = '';
+    } else if (matches > 0) {
+      status = '${(index ?? 0) + 1} / $matches';
+    } else if (searcher?.isSearching ?? false) {
+      status = 'Suche …';
+    } else {
+      status = 'Kein Treffer';
+    }
+    return Positioned(
+      top: 8,
+      left: 12,
+      right: 12,
+      child: Material(
+        color: const Color(0xFF13151D).withValues(alpha: 0.96),
+        elevation: 6,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8),
+                child: Icon(Icons.search_rounded, color: AppTheme.darkTextMuted, size: 20),
+              ),
+              Expanded(
+                child: TextField(
+                  key: const ValueKey('pdf_search_field'),
+                  controller: _searchController,
+                  focusNode: _searchFocus,
+                  textInputAction: TextInputAction.search,
+                  style: const TextStyle(color: AppTheme.darkTextPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'Im Notenheft suchen (z. B. Liedtitel)',
+                    hintStyle: TextStyle(color: AppTheme.darkTextMuted),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    filled: false,
+                    isDense: true,
+                  ),
+                  onChanged: _runSearch,
+                  onSubmitted: (_) {
+                    if (matches > 0) searcher?.goToNextMatch();
+                    _searchFocus.requestFocus();
+                  },
+                ),
+              ),
+              if (status.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  child: Text(
+                    status,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: matches > 0 || (searcher?.isSearching ?? false)
+                          ? AppTheme.darkTextSecondary
+                          : AppTheme.amber,
+                    ),
+                  ),
+                ),
+              IconButton(
+                icon: const Icon(Icons.keyboard_arrow_up_rounded),
+                color: Colors.white,
+                tooltip: 'Vorheriger Treffer',
+                onPressed: matches > 0 ? () => searcher?.goToPrevMatch() : null,
+              ),
+              IconButton(
+                icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                color: Colors.white,
+                tooltip: 'Nächster Treffer',
+                onPressed: matches > 0 ? () => searcher?.goToNextMatch() : null,
+              ),
+              IconButton(
+                icon: const Icon(Icons.close_rounded),
+                color: AppTheme.darkTextMuted,
+                tooltip: 'Suche schließen',
+                onPressed: _closeSearch,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   void _switchPart(PartFile newPart) {
+    _fastScroll.stop();
+    _closeSearch();
     setState(() {
       _currentPart = newPart;
       _pageAnnotations.clear();
@@ -648,6 +794,8 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
     if (targetIndex < 0 || targetIndex >= items.length) return;
 
     final targetItem = items[targetIndex];
+    _fastScroll.stop();
+    _closeSearch();
     if (targetItem.isIntermission) {
       // Skip intermission in the direction
       final step = targetIndex > _currentSetlistIndex ? 1 : -1;
@@ -756,6 +904,13 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
           ),
         );
       },
+      // Schnelleres Auslaufen und Beschleunigen bei aufeinander folgenden Wischern.
+      onInteractionStart: _fastScroll.onInteractionStart,
+      onInteractionUpdate: _fastScroll.onInteractionUpdate,
+      onInteractionEnd: (details) => _fastScroll.onInteractionEnd(details, enabled: !_isDrawingActive),
+      pagePaintCallbacks: [
+        if (_textSearcher != null) _textSearcher!.pageTextMatchPaintCallback,
+      ],
       onGeneralTap: (context, controller, details) {
         if (_isDrawingActive) return false;
         if (details.type == PdfViewerGeneralTapType.doubleTap) {
@@ -937,6 +1092,13 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
                     tooltip: 'Bluetooth-Fußpedal aktiv (${_pedalSettings.mode == PedalMode.universal ? "Universal" : _pedalSettings.mode.name})',
                     onPressed: _showPedalQuickSheet,
                   ),
+                // Textsuche in längeren PDFs (Sammlungen, Partituren)
+                if (_pageCount >= searchMinPages)
+                  IconButton(
+                    icon: const Icon(Icons.search_rounded),
+                    tooltip: 'Im Notenheft suchen',
+                    onPressed: _isViewerReady ? (_isSearchOpen ? _closeSearch : _openSearch) : null,
+                  ),
                 // Noten drehen (falsch herum oder quer eingescannt)
                 IconButton(
                   icon: const Icon(Icons.rotate_90_degrees_cw_rounded),
@@ -1012,17 +1174,23 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
               ),
             )
           else if (kIsWeb && _pdfBytes != null)
-            PdfViewer.data(
-              _pdfBytes!,
-              sourceName: _pdfSourceName ?? '${_currentSong.id}_${_currentPart.fileName}',
-              controller: _pdfController,
-              params: _buildViewerParams(currentAnn),
+            Listener(
+              onPointerSignal: _fastScroll.onPointerSignal,
+              child: PdfViewer.data(
+                _pdfBytes!,
+                sourceName: _pdfSourceName ?? '${_currentSong.id}_${_currentPart.fileName}',
+                controller: _pdfController,
+                params: _buildViewerParams(currentAnn),
+              ),
             )
           else if (_localPdfPath != null)
-            PdfViewer.file(
-              _localPdfPath!,
-              controller: _pdfController,
-              params: _buildViewerParams(currentAnn),
+            Listener(
+              onPointerSignal: _fastScroll.onPointerSignal,
+              child: PdfViewer.file(
+                _localPdfPath!,
+                controller: _pdfController,
+                params: _buildViewerParams(currentAnn),
+              ),
             ),
 
           // Dark Loading Overlay: smooth transition while fetching or layouting PDF
@@ -1130,6 +1298,8 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
 
           // Floating Zoom Controls (bottom left)
           _buildZoomControls(),
+
+          if (_isSearchOpen && !_isFullscreen && _errorMessage == null) _buildSearchBar(),
 
           // Annotation Tools: Corner Pen Button when inactive, Full Toolbar when active, Hidden in Fullscreen
           if (!_isFullscreen && !_isLoadingPdf && _isViewerReady && _errorMessage == null)
