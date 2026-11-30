@@ -22,7 +22,7 @@ class VoiceSelectorSheet extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final hasExactMatch = song.parts.any((p) {
-      final m = VoiceMatcher.scorePart(p, profile);
+      final m = VoiceMatcher.scorePart(p, profile, siblings: song.parts);
       return m.score >= 80;
     });
     final auditReport = !song.isDocumentOrList ? DigitizationService.analyzeSong(song) : null;
@@ -110,11 +110,15 @@ class VoiceSelectorSheet extends StatelessWidget {
               itemBuilder: (context, index) {
                 final part = song.parts[index];
                 final isCurrent = part.id == currentPart.id;
-                final match = VoiceMatcher.scorePart(part, profile);
+                final match = VoiceMatcher.scorePart(part, profile, siblings: song.parts);
                 final isExact = match.score >= 80;
                 final isFallback = isCurrent && !isExact;
 
-                return ListTile(
+                // Eigene Material-Fläche: sonst verdeckt der farbige Hintergrund
+                // des Blatts die Tipp-Rückmeldung der Zeile.
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
                   leading: Container(
                     width: 38,
                     height: 38,
@@ -217,9 +221,13 @@ class VoiceSelectorSheet extends StatelessWidget {
                             )
                           : null),
                   onTap: () {
-                    onSelectPart(part);
+                    // Erst die Auswahl schließen, dann melden: Öffnet der Aufrufer
+                    // daraufhin die Noten, würde ein späteres Schließen sie sofort
+                    // wieder zumachen.
                     Navigator.pop(context);
+                    onSelectPart(part);
                   },
+                  ),
                 );
               },
             ),

@@ -1,15 +1,23 @@
 import '../models/musician_profile.dart';
 import '../models/song.dart';
+import 'flex_parts.dart';
 
 class MatchResult {
   final PartFile part;
   final int score; // 0 to 100
   final String reason;
 
+  /// Nur bei Sammelstimmen (variable Besetzung) gesetzt: ob die Datei die
+  /// gesuchte Stimme ist, und welche Stimmennummer sie für das Profil hat.
+  final bool? isExact;
+  final int? matchedVoice;
+
   const MatchResult({
     required this.part,
     required this.score,
     required this.reason,
+    this.isExact,
+    this.matchedVoice,
   });
 }
 
@@ -374,9 +382,28 @@ class VoiceMatcher {
   }
 
   /// Calculates a match score (0 - 100) between a user profile and a part file
-  static MatchResult scorePart(PartFile part, MusicianProfile profile) {
+  ///
+  /// [siblings] sind alle Stimmen des Stücks. Sie werden für Noten in variabler
+  /// Besetzung gebraucht, bei denen eine Datei für mehrere Instrumente gilt.
+  static MatchResult scorePart(PartFile part, MusicianProfile profile, {List<PartFile>? siblings}) {
     final normPartInst = normalize(part.detectedInstrument);
     final normProfInst = normalize(profile.instrument);
+
+    final flex = FlexParts.parse(part.fileName);
+    if (flex != null &&
+        !normProfInst.contains('partitur') &&
+        !normProfInst.contains('direktion') &&
+        !normPartInst.contains('partitur') &&
+        !normPartInst.contains('direktion')) {
+      final result = FlexParts.score(part, flex, profile, siblings ?? [part]);
+      return MatchResult(
+        part: part,
+        score: result.score,
+        reason: result.reason,
+        isExact: result.score >= 80,
+        matchedVoice: result.voice,
+      );
+    }
 
     // Check if the instruments match (or are aliases of each other)
     bool instrumentMatches = normPartInst == normProfInst;
@@ -473,7 +500,7 @@ class VoiceMatcher {
     if (parts.isEmpty) return null;
 
     final scored = parts
-        .map((p) => scorePart(p, profile))
+        .map((p) => scorePart(p, profile, siblings: parts))
         .where((r) => r.score >= 40)
         .toList();
 
@@ -481,13 +508,17 @@ class VoiceMatcher {
       return null;
     }
 
-    scored.sort((a, b) => b.score.compareTo(a.score));
-    final best = scored.first;
+    // Bei gleicher Bewertung gilt die Reihenfolge der Dateien (stabil sortiert).
+    var best = scored.first;
+    for (final r in scored.skip(1)) {
+      if (r.score > best.score) best = r;
+    }
 
-    bool isExact = profile.voiceNumber == 0 ||
-        best.part.detectedVoice == profile.voiceNumber ||
-        best.part.isCombinedVoice ||
-        best.part.detectedVoice == 0;
+    bool isExact = best.isExact ??
+        (profile.voiceNumber == 0 ||
+            best.part.detectedVoice == profile.voiceNumber ||
+            best.part.isCombinedVoice ||
+            best.part.detectedVoice == 0);
 
     if (profile.instrument == 'Percussion' &&
         profile.percussionInstrument.isNotEmpty &&
@@ -502,7 +533,7 @@ class VoiceMatcher {
       part: best.part,
       quality: isExact ? MatchQuality.exact : MatchQuality.fallback,
       requestedVoice: profile.voiceNumber,
-      actualVoice: best.part.detectedVoice,
+      actualVoice: best.matchedVoice ?? best.part.detectedVoice,
       reason: best.reason,
     );
   }
@@ -537,6 +568,10 @@ class VoiceMatcher {
   /// Returns a clean, user-friendly voice label (e.g. "Trompete 1 in Bb" or "Pauken")
   /// avoiding redundant song title prefixes and ".pdf" extensions.
   static String getPartDisplayLabel(PartFile part) {
+    final flex = FlexParts.parse(part.fileName);
+    if (flex != null && part.detectedInstrument != 'Partitur' && part.detectedInstrument != 'Direktion') {
+      return flex.label;
+    }
     if (part.detectedInstrument == 'Percussion') {
       final sub = detectPercussionSubInstrument(part.fileName);
       if (part.detectedVoice > 0) {

@@ -420,7 +420,6 @@ class _SetlistDetailScreenState extends State<SetlistDetailScreen> {
             profile: widget.profile,
             currentPart: song.parts.first,
             onSelectPart: (selectedPart) {
-              Navigator.pop(ctx);
               Navigator.push(
                 context,
                 MaterialPageRoute(

@@ -7,6 +7,7 @@ import '../models/song.dart';
 import 'app_config.dart';
 import 'edition_lookup_service.dart';
 import 'setlist_pdf_service.dart';
+import 'flex_parts.dart';
 import 'voice_matcher.dart';
 
 enum AuditMode {
@@ -262,7 +263,9 @@ class DigitizationService {
     AuditMode mode = AuditMode.smartBesetzung,
     List<String> ignoredParts = const [],
   }) {
-    if (song.isDocumentOrList) {
+    // Variable Besetzung: Jede Stimme gilt für mehrere Instrumente, einzelne
+    // Instrumentenstimmen können deshalb nicht "fehlen".
+    if (song.isDocumentOrList || FlexParts.isFlexSong(song)) {
       return SongDigitizationReport(
         song: song,
         presentParts: song.parts.map((p) => p.fileName).toList(),

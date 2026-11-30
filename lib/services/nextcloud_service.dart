@@ -217,6 +217,10 @@ class NextcloudService {
     return items;
   }
 
+  /// Ordner wie "00_Noten Upload", in denen Noten vor dem Einsortieren liegen.
+  static bool isUploadFolder(String folderName) =>
+      RegExp(r'(^|[^a-z])upload([^a-z]|$)', caseSensitive: false).hasMatch(folderName);
+
   /// Scan the root sheet music folder with fast incremental delta-sync.
   /// If [existingCachedSongs] are provided, any song whose ETag has not changed
   /// on Nextcloud will be reused instantly without triggering a WebDAV Depth: infinity scan!
@@ -250,6 +254,8 @@ class NextcloudService {
 
     for (final item in rootItems) {
       if (item.name.startsWith('.') || item.name == '_Setlisten') continue;
+      // Ablage für noch nicht einsortierte Noten: erscheint nicht im Repertoire.
+      if (isUploadFolder(item.name)) continue;
 
       if (item.isCollection) {
         final categoryName = Song.cleanTitleFromFolder(item.name);

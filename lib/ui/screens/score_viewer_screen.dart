@@ -843,6 +843,9 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> {
         isExactVoice = false;
       }
     }
+    // Sammelstimmen (variable Besetzung) tragen die Nummer nicht am Instrument.
+    final flexMatch = VoiceMatcher.scorePart(_currentPart, widget.profile, siblings: _currentSong.parts);
+    if (flexMatch.isExact != null) isExactVoice = flexMatch.isExact!;
     final isDoc = _currentSong.isDocumentOrList;
     final voiceColor = isDoc
         ? AppTheme.primaryLight
