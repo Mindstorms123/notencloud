@@ -4,7 +4,9 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
+import 'package:share_plus/share_plus.dart';
 import '../../models/annotation.dart';
 import '../../models/musician_profile.dart';
 import '../../models/pedal_settings.dart';
@@ -94,6 +96,7 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> with TickerProvid
   PdfDocument? _viewerDocument;
   final Expando<bool> _rotationApplied = Expando<bool>();
   bool _uploadErrorShown = false;
+  bool _isSharing = false;
 
   // Bluetooth Foot Pedal (Page Turner) state
   late PedalSettings _pedalSettings;
@@ -773,6 +776,61 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> with TickerProvid
     );
   }
 
+  /// Dateiname zum Teilen: „Titel - Stimme.pdf“, ohne Zeichen, die in
+  /// Dateinamen Ärger machen.
+  String _shareFileName() {
+    final voice = _currentPart.fileName.replaceFirst(RegExp(r'\.pdf$', caseSensitive: false), '');
+    final title = _currentSong.title.trim();
+    final base = voice.toLowerCase().contains(title.toLowerCase()) || title.isEmpty
+        ? voice
+        : '$title - $voice';
+    final safe = base.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
+    return '${safe.isEmpty ? 'Noten' : safe}.pdf';
+  }
+
+  /// Teilt genau die gerade angezeigte Stimme als PDF (die Originaldatei,
+  /// ohne eigene Eintragungen).
+  Future<void> _shareCurrentPart(BuildContext buttonContext) async {
+    if (_isSharing) return;
+    // Auf dem iPad braucht das Teilen-Fenster die Stelle des Knopfes.
+    final box = buttonContext.findRenderObject() as RenderBox?;
+    final origin = box != null && box.hasSize ? box.localToGlobal(Offset.zero) & box.size : null;
+    final name = _shareFileName();
+    setState(() => _isSharing = true);
+    try {
+      final XFile shareFile;
+      if (kIsWeb) {
+        final bytes = _pdfBytes;
+        if (bytes == null) return;
+        shareFile = XFile.fromData(bytes, name: name, mimeType: 'application/pdf');
+      } else {
+        final path = _localPdfPath;
+        if (path == null) return;
+        // Kopie mit lesbarem Namen: Die abgelegte Datei heißt technisch.
+        final tempDir = await getTemporaryDirectory();
+        final shareDir = Directory('${tempDir.path}/teilen');
+        if (!await shareDir.exists()) await shareDir.create(recursive: true);
+        final copy = await File(path).copy('${shareDir.path}/$name');
+        shareFile = XFile(copy.path, name: name, mimeType: 'application/pdf');
+      }
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [shareFile],
+          fileNameOverrides: [name],
+          sharePositionOrigin: origin,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: AppTheme.rose, content: Text('Teilen nicht möglich: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isSharing = false);
+    }
+  }
+
   void _switchPart(PartFile newPart) {
     _fastScroll.stop();
     _closeSearch();
@@ -1099,6 +1157,14 @@ class _ScoreViewerScreenState extends State<ScoreViewerScreen> with TickerProvid
                     tooltip: 'Im Notenheft suchen',
                     onPressed: _isViewerReady ? (_isSearchOpen ? _closeSearch : _openSearch) : null,
                   ),
+                // Angezeigte Stimme als PDF teilen
+                Builder(
+                  builder: (buttonContext) => IconButton(
+                    icon: const Icon(Icons.ios_share_rounded),
+                    tooltip: 'Diese Stimme als PDF teilen',
+                    onPressed: _isViewerReady && !_isSharing ? () => _shareCurrentPart(buttonContext) : null,
+                  ),
+                ),
                 // Noten drehen (falsch herum oder quer eingescannt)
                 IconButton(
                   icon: const Icon(Icons.rotate_90_degrees_cw_rounded),
