@@ -1,11 +1,11 @@
 # Notencloud 🎵
 
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter)](https://flutter.dev)
-[![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-lightgrey.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20iPadOS%20%7C%20Web-brightgreen)]()
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25490225.svg)](https://doi.org/10.5281/zenodo.25490225)
 
-**Notencloud** ist eine moderne, native Open-Source Noten-App für Blasorchester, Chöre und Ensembles. Sie verbindet nahtlose **Nextcloud-Synchronisation (WebDAV)** mit **intelligentem Stimmen-Matching**, **Apple Pencil & Stylus-Stiftunterstützung** sowie **benutzerspezifischer Cloud-Sicherung von Notizen**.
+**Notencloud** ist eine moderne, native Noten-App für Blasorchester, Chöre und Ensembles. Sie verbindet nahtlose **Nextcloud-Synchronisation (WebDAV)** mit **intelligentem Stimmen-Matching**, **Apple Pencil & Stylus-Stiftunterstützung** sowie **benutzerspezifischer Cloud-Sicherung von Notizen**.
 
 ---
 
@@ -218,12 +218,12 @@ Nextcloud/
 
 ## 📄 Lizenz
 
-Dieses Projekt steht unter der **Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0)**.
+Dieses Projekt steht unter der **[PolyForm Noncommercial License 1.0.0](LICENSE)**.
 
-- **Erlaubt:** Teilen, Kopieren, Weiterverbreiten und Anpassen für private und nicht-kommerzielle Zwecke.
-- **Bedingungen:** Namensnennung (*Leon Wüste / Mindstorms123*), keine kommerzielle Nutzung, Weitergabe unter gleichen Bedingungen.
+- **Erlaubt:** Quellcode einsehen, nutzen, ändern und weitergeben für private und nicht-kommerzielle Zwecke (Vereine, Schulen, Studium, Forschung).
+- **Nicht erlaubt:** kommerzielle Nutzung.
 
-Details findest du in der [LICENSE](LICENSE)-Datei.
+Damit ist Notencloud „source-available“, aber nicht Open Source im Sinne der OSI. Versionen bis v1.3.4 erschienen unter CC BY-NC-SA 4.0.
 
 ---
 
