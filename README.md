@@ -3,6 +3,7 @@
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?logo=flutter)](https://flutter.dev)
 [![License: CC BY-NC-SA 4.0](https://img.shields.io/badge/License-CC%20BY--NC--SA%204.0-lightgrey.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/Platform-Android%20%7C%20iOS%20%7C%20iPadOS%20%7C%20Web-brightgreen)]()
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25490225.svg)](https://doi.org/10.5281/zenodo.25490225)
 
 **Notencloud** ist eine moderne, native Open-Source Noten-App für Blasorchester, Chöre und Ensembles. Sie verbindet nahtlose **Nextcloud-Synchronisation (WebDAV)** mit **intelligentem Stimmen-Matching**, **Apple Pencil & Stylus-Stiftunterstützung** sowie **benutzerspezifischer Cloud-Sicherung von Notizen**.
 
