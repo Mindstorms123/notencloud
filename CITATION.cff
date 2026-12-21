@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "Notencloud"
+abstract: "Open-source sheet music app for wind orchestras and choirs with Nextcloud sync, automatic part matching and stylus annotations."
+authors:
+  - given-names: Leon
+    family-names: Wüste
+    orcid: "https://orcid.org/0009-0008-8764-7443"
+repository-code: "https://github.com/Mindstorms123/notencloud"
+license: CC-BY-NC-SA-4.0
+keywords:
+  - sheet music
+  - Flutter
+  - Nextcloud
+  - music ensembles
