@@ -1,4 +1,5 @@
 import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
@@ -14,7 +15,8 @@ import 'package:http/http.dart' as http;
 ///   "server": "https://nx12345.your-storageshare.de",
 ///   "folder": "/Noten",
 ///   "konzertmeister": "",
-///   "proxy": "proxy.php"
+///   "proxy": "proxy.php",
+///   "androidDownload": "https://github.com/Mindstorms123/notencloud/releases/latest/download/app-release.apk"
 /// }
 /// ```
 ///
@@ -23,6 +25,8 @@ class AppConfig {
   static const String builtInServerUrl = 'https://cloud.blasorchester-1862.de/';
   static const String builtInRootFolder = '/Noten';
   static const String builtInClubName = 'Blasorchester 1862';
+  static const String builtInAndroidDownloadUrl =
+      'https://github.com/Mindstorms123/notencloud/releases/latest/download/app-release.apk';
   static const String builtInKonzertmeisterUrl =
       'https://rest.konzertmeister.app/api/v3/org/OALS_97300be2-6785-4047-b6f7-69d78c27a97b/upcomingappointments?showDescription=false&onlyPublicsite=true&limit=5&display=light&lang=de&hash=178e1a86f7a4f47ac79d26cbf617077cbe8308753d35cd6496c0e6d9e88d4543';
 
@@ -45,6 +49,9 @@ class AppConfig {
   /// Vorbelegter Konzertmeister-Link; leer = Kalender zunächst aus.
   static String konzertmeisterUrl = builtInKonzertmeisterUrl;
 
+  /// URL der neuesten Android-APK; per `config.json` für eigene Builds überschreibbar.
+  static String androidDownloadUrl = builtInAndroidDownloadUrl;
+
   /// CORS-Proxy der Web-Fassung.
   static String proxyUrl = _buildProxyUrl;
 
@@ -54,6 +61,7 @@ class AppConfig {
     rootFolder = builtInRootFolder;
     clubName = builtInClubName;
     konzertmeisterUrl = builtInKonzertmeisterUrl;
+    androidDownloadUrl = builtInAndroidDownloadUrl;
     proxyUrl = _buildProxyUrl;
   }
 
@@ -82,9 +90,14 @@ class AppConfig {
     if (km != null) konzertmeisterUrl = km;
     final proxy = text('proxy');
     if (proxy != null && proxy.isNotEmpty) proxyUrl = proxy;
+    final androidDownload = text('androidDownload');
+    if (androidDownload != null && androidDownload.isNotEmpty) {
+      androidDownloadUrl = androidDownload;
+    }
   }
 
-  static String _host(String url) => Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  static String _host(String url) =>
+      Uri.tryParse(url)?.host.toLowerCase() ?? '';
 
   /// Lädt `config.json` neben der Web-App. Außerhalb des Browsers passiert
   /// nichts. Fehler (Datei fehlt, kein Netz) sind unkritisch.

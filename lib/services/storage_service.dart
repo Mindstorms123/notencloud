@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../models/musician_profile.dart';
 import '../models/nextcloud_account.dart';
 import '../models/pedal_settings.dart';
@@ -12,7 +14,8 @@ import '../models/setlist.dart';
 import '../models/konzertmeister_appointment.dart';
 import 'konzertmeister_service.dart';
 import 'voice_matcher.dart';
-import 'web_score_store_stub.dart' if (dart.library.js_interop) 'web_score_store_web.dart';
+import 'web_score_store_stub.dart'
+    if (dart.library.js_interop) 'web_score_store_web.dart';
 
 class StorageService {
   static const _prefProfileKey = 'musician_profile';
@@ -28,11 +31,15 @@ class StorageService {
   static const _prefAuditInstrumentKey = 'audit_filter_instrument';
   static const _prefAuditSortOptionKey = 'audit_filter_sort_option';
   static const _prefAuditModeKey = 'audit_filter_mode';
-  static const _prefKonzertmeisterAppointmentsKey = 'konzertmeister_appointments';
-  static const _prefKonzertmeisterAssignmentsKey = 'konzertmeister_setlist_assignments';
+  static const _prefKonzertmeisterAppointmentsKey =
+      'konzertmeister_appointments';
+  static const _prefKonzertmeisterAssignmentsKey =
+      'konzertmeister_setlist_assignments';
   static const _prefKonzertmeisterEnabledKey = 'konzertmeister_enabled';
   static const _prefKonzertmeisterUrlKey = 'konzertmeister_widget_url';
   static const _prefKonzertmeisterLastSyncKey = 'konzertmeister_last_sync';
+  static const _prefSetupWebAppUrlKey = 'setup_web_app_url';
+  static const _prefSetupClubNameKey = 'setup_club_name';
 
   final SharedPreferences _prefs;
 
@@ -48,19 +55,24 @@ class StorageService {
   // --- Digitization Audit Filter Preferences ---
 
   String? getAuditStatusFilter() => _prefs.getString(_prefAuditStatusFilterKey);
-  Future<void> setAuditStatusFilter(String value) => _prefs.setString(_prefAuditStatusFilterKey, value);
+  Future<void> setAuditStatusFilter(String value) =>
+      _prefs.setString(_prefAuditStatusFilterKey, value);
 
   String? getAuditCategory() => _prefs.getString(_prefAuditCategoryKey);
-  Future<void> setAuditCategory(String value) => _prefs.setString(_prefAuditCategoryKey, value);
+  Future<void> setAuditCategory(String value) =>
+      _prefs.setString(_prefAuditCategoryKey, value);
 
   String? getAuditInstrument() => _prefs.getString(_prefAuditInstrumentKey);
-  Future<void> setAuditInstrument(String value) => _prefs.setString(_prefAuditInstrumentKey, value);
+  Future<void> setAuditInstrument(String value) =>
+      _prefs.setString(_prefAuditInstrumentKey, value);
 
   String? getAuditSortOption() => _prefs.getString(_prefAuditSortOptionKey);
-  Future<void> setAuditSortOption(String value) => _prefs.setString(_prefAuditSortOptionKey, value);
+  Future<void> setAuditSortOption(String value) =>
+      _prefs.setString(_prefAuditSortOptionKey, value);
 
   String? getAuditMode() => _prefs.getString(_prefAuditModeKey);
-  Future<void> setAuditMode(String value) => _prefs.setString(_prefAuditModeKey, value);
+  Future<void> setAuditMode(String value) =>
+      _prefs.setString(_prefAuditModeKey, value);
 
   // --- Category Preferences ---
 
@@ -86,7 +98,9 @@ class StorageService {
     final jsonStr = _prefs.getString(_prefProfileKey);
     if (jsonStr == null) return MusicianProfile.defaultProfile();
     try {
-      final profile = MusicianProfile.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
+      final profile = MusicianProfile.fromJson(
+        jsonDecode(jsonStr) as Map<String, dynamic>,
+      );
       if (profile.instrument == 'Schlagzeug' ||
           profile.instrument == 'Pauken' ||
           profile.instrument == 'Glockenspiel') {
@@ -112,14 +126,12 @@ class StorageService {
   NextcloudAccount getAccount() {
     final jsonStr = _prefs.getString(_prefAccountKey);
     if (jsonStr == null) {
-      return const NextcloudAccount(
-        serverUrl: '',
-        username: '',
-        password: '',
-      );
+      return const NextcloudAccount(serverUrl: '', username: '', password: '');
     }
     try {
-      return NextcloudAccount.fromJson(jsonDecode(jsonStr) as Map<String, dynamic>);
+      return NextcloudAccount.fromJson(
+        jsonDecode(jsonStr) as Map<String, dynamic>,
+      );
     } catch (_) {
       return const NextcloudAccount(serverUrl: '', username: '', password: '');
     }
@@ -127,6 +139,44 @@ class StorageService {
 
   Future<void> saveAccount(NextcloudAccount account) async {
     await _prefs.setString(_prefAccountKey, jsonEncode(account.toJson()));
+  }
+
+  String getSetupWebAppUrl() => _prefs.getString(_prefSetupWebAppUrlKey) ?? '';
+
+  Future<void> setSetupWebAppUrl(String url) =>
+      _prefs.setString(_prefSetupWebAppUrlKey, url);
+
+  String getSetupClubName() => _prefs.getString(_prefSetupClubNameKey) ?? '';
+
+  Future<void> setSetupClubName(String name) =>
+      _prefs.setString(_prefSetupClubNameKey, name);
+
+  bool hasDismissedInitialClubSetup(NextcloudAccount account) =>
+      _prefs.getBool(_initialClubSetupDismissedKey(account)) ?? false;
+
+  Future<void> dismissInitialClubSetup(NextcloudAccount account) =>
+      _prefs.setBool(_initialClubSetupDismissedKey(account), true);
+
+  String _initialClubSetupDismissedKey(NextcloudAccount account) =>
+      'initial_club_setup_dismissed_${Uri.encodeComponent(account.serverUrl)}_${Uri.encodeComponent(account.username)}';
+
+  void addMissingSetupConfigFields(
+    Map<String, dynamic> config, {
+    String? fallbackClubName,
+  }) {
+    if (!config.containsKey('webAppUrl')) {
+      final webAppUrl = getSetupWebAppUrl().trim();
+      if (webAppUrl.isNotEmpty) config['webAppUrl'] = webAppUrl;
+    }
+    if (!config.containsKey('clubName')) {
+      final savedName = getSetupClubName().trim();
+      final clubName = savedName.isNotEmpty
+          ? savedName
+          : fallbackClubName?.trim();
+      if (clubName != null && clubName.isNotEmpty) {
+        config['clubName'] = clubName;
+      }
+    }
   }
 
   // --- Web-safe in-memory score cache ---
@@ -150,9 +200,12 @@ class StorageService {
     final key = '${songId}_$fileName';
     _webScoreCache[key] = bytes;
     if (kIsWeb) {
-      _webScoreStore.write(key, bytes).then((_) {
-        _webStoredKeys.add(key);
-      }).catchError((_) {});
+      _webScoreStore
+          .write(key, bytes)
+          .then((_) {
+            _webStoredKeys.add(key);
+          })
+          .catchError((_) {});
     }
   }
 
@@ -189,11 +242,20 @@ class StorageService {
     return _prefs.getString('web_ann_${songId}_${partId}_$pageIndex');
   }
 
-  Future<void> saveWebAnnotation(String songId, String partId, int pageIndex, String jsonStr) async {
+  Future<void> saveWebAnnotation(
+    String songId,
+    String partId,
+    int pageIndex,
+    String jsonStr,
+  ) async {
     await _prefs.setString('web_ann_${songId}_${partId}_$pageIndex', jsonStr);
   }
 
-  Future<void> deleteWebAnnotation(String songId, String partId, int pageIndex) async {
+  Future<void> deleteWebAnnotation(
+    String songId,
+    String partId,
+    int pageIndex,
+  ) async {
     await _prefs.remove('web_ann_${songId}_${partId}_$pageIndex');
   }
 
@@ -201,12 +263,18 @@ class StorageService {
 
   Future<Directory> getAppDocsDir() async {
     if (kIsWeb) {
-      throw UnsupportedError('Local filesystem paths not supported on web directly');
+      throw UnsupportedError(
+        'Local filesystem paths not supported on web directly',
+      );
     }
     return await getApplicationDocumentsDirectory();
   }
 
-  Future<String> getLocalPdfPath(String songId, String fileName, {PartFile? part}) async {
+  Future<String> getLocalPdfPath(
+    String songId,
+    String fileName, {
+    PartFile? part,
+  }) async {
     if (kIsWeb) {
       return 'web://$songId/$fileName';
     }
@@ -240,11 +308,14 @@ class StorageService {
         }
 
         // 2. VoiceMatcher parsed match
-        final expected = part ?? VoiceMatcher.parsePartFileName(fileName, songId, '');
-        if (expected.detectedInstrument.isNotEmpty && expected.detectedInstrument != 'Zusatzstimme') {
+        final expected =
+            part ?? VoiceMatcher.parsePartFileName(fileName, songId, '');
+        if (expected.detectedInstrument.isNotEmpty &&
+            expected.detectedInstrument != 'Zusatzstimme') {
           final candidate = VoiceMatcher.parsePartFileName(base, songId, '');
           if (candidate.detectedInstrument == expected.detectedInstrument) {
-            final voiceMatches = candidate.detectedVoice == expected.detectedVoice ||
+            final voiceMatches =
+                candidate.detectedVoice == expected.detectedVoice ||
                 (expected.detectedVoice <= 1 && candidate.detectedVoice <= 1);
             if (voiceMatches) {
               await f.rename(targetPath);
@@ -259,7 +330,11 @@ class StorageService {
   }
 
   /// Checks if a part is already downloaded locally, resolving legacy filenames if needed.
-  Future<bool> isPartDownloaded(String songId, String fileName, {PartFile? part}) async {
+  Future<bool> isPartDownloaded(
+    String songId,
+    String fileName, {
+    PartFile? part,
+  }) async {
     if (kIsWeb) {
       return hasCachedPartBytes(songId, fileName);
     }
@@ -286,11 +361,16 @@ class StorageService {
         if (!await songDir.exists()) continue;
 
         final existingFiles = songDir.listSync().whereType<File>().toList();
-        final pdfFiles = existingFiles.where((f) => f.path.toLowerCase().endsWith('.pdf')).toList();
+        final pdfFiles = existingFiles
+            .where((f) => f.path.toLowerCase().endsWith('.pdf'))
+            .toList();
         if (pdfFiles.isEmpty) continue;
 
         for (final part in song.parts) {
-          final safeFileName = part.fileName.replaceAll(RegExp(r'[^\w\s-\.]'), '_');
+          final safeFileName = part.fileName.replaceAll(
+            RegExp(r'[^\w\s-\.]'),
+            '_',
+          );
           final targetPath = '${songDir.path}/$safeFileName';
           final targetFile = File(targetPath);
           final targetExists = await targetFile.exists();
@@ -299,12 +379,18 @@ class StorageService {
             final base = f.path.split(Platform.pathSeparator).last;
             if (base == safeFileName) continue;
 
-            final isCandidate = base.toLowerCase().endsWith(safeFileName.toLowerCase()) ||
+            final isCandidate =
+                base.toLowerCase().endsWith(safeFileName.toLowerCase()) ||
                 (() {
-                  final parsed = VoiceMatcher.parsePartFileName(base, song.id, '');
+                  final parsed = VoiceMatcher.parsePartFileName(
+                    base,
+                    song.id,
+                    '',
+                  );
                   return parsed.detectedInstrument == part.detectedInstrument &&
                       (parsed.detectedVoice == part.detectedVoice ||
-                          (part.detectedVoice <= 1 && parsed.detectedVoice <= 1));
+                          (part.detectedVoice <= 1 &&
+                              parsed.detectedVoice <= 1));
                 })();
 
             if (isCandidate) {
@@ -344,8 +430,9 @@ class StorageService {
       final packed = _prefs.getString(_prefSongsCacheGzKey);
       if (packed != null) {
         try {
-          return _songsCacheMemory =
-              utf8.decode(GZipDecoder().decodeBytes(base64.decode(packed)));
+          return _songsCacheMemory = utf8.decode(
+            GZipDecoder().decodeBytes(base64.decode(packed)),
+          );
         } catch (_) {}
       }
     }
@@ -357,7 +444,9 @@ class StorageService {
     if (jsonStr == null) return [];
     try {
       final list = jsonDecode(jsonStr) as List<dynamic>;
-      final songs = list.map((e) => Song.fromJson(e as Map<String, dynamic>)).toList();
+      final songs = list
+          .map((e) => Song.fromJson(e as Map<String, dynamic>))
+          .toList();
       return normalizeSongs(songs);
     } catch (_) {
       return [];
@@ -369,19 +458,31 @@ class StorageService {
 
   /// Notizseiten, die noch nicht in die Nextcloud übertragen werden konnten
   /// (z. B. bei der Probe ohne Internet), als (songId, partId, Seite).
-  List<({String songId, String partId, int pageIndex})> getPendingAnnotationUploads() {
+  List<({String songId, String partId, int pageIndex})>
+  getPendingAnnotationUploads() {
     final result = <({String songId, String partId, int pageIndex})>[];
-    for (final entry in _prefs.getStringList(_prefPendingAnnotationsKey) ?? const <String>[]) {
+    for (final entry
+        in _prefs.getStringList(_prefPendingAnnotationsKey) ??
+            const <String>[]) {
       final parts = entry.split(_pendingSeparator);
       final page = parts.length == 3 ? int.tryParse(parts[2]) : null;
-      if (page != null) result.add((songId: parts[0], partId: parts[1], pageIndex: page));
+      if (page != null) {
+        result.add((songId: parts[0], partId: parts[1], pageIndex: page));
+      }
     }
     return result;
   }
 
-  Future<void> setAnnotationUploadPending(String songId, String partId, int pageIndex, bool pending) async {
+  Future<void> setAnnotationUploadPending(
+    String songId,
+    String partId,
+    int pageIndex,
+    bool pending,
+  ) async {
     final key = [songId, partId, '$pageIndex'].join(_pendingSeparator);
-    final list = List<String>.of(_prefs.getStringList(_prefPendingAnnotationsKey) ?? const <String>[]);
+    final list = List<String>.of(
+      _prefs.getStringList(_prefPendingAnnotationsKey) ?? const <String>[],
+    );
     final had = list.contains(key);
     if (pending == had) return;
     if (pending) {
@@ -460,16 +561,23 @@ class StorageService {
     try {
       final result = songs.map((song) {
         final sanitizedParts = song.parts.map((p) {
-          final reparsed = VoiceMatcher.parsePartFileName(p.fileName, song.id, p.remotePath);
+          final reparsed = VoiceMatcher.parsePartFileName(
+            p.fileName,
+            song.id,
+            p.remotePath,
+          );
           if (p.id != reparsed.id && !legacy.containsKey(reparsed.id)) {
             legacy[reparsed.id] = [p.songId, p.id];
             legacyChanged = true;
           }
           var inst = reparsed.detectedInstrument.trim();
-          if (inst == 'Schlagzeug' || inst == 'Pauken' || inst == 'Glockenspiel') {
+          if (inst == 'Schlagzeug' ||
+              inst == 'Pauken' ||
+              inst == 'Glockenspiel') {
             inst = 'Percussion';
           }
-          final validInst = (VoiceMatcher.knownRealInstruments.contains(inst) ||
+          final validInst =
+              (VoiceMatcher.knownRealInstruments.contains(inst) ||
                   inst == 'Partitur' ||
                   inst == 'Direktion' ||
                   inst == 'Zusatzstimme' ||
@@ -489,7 +597,9 @@ class StorageService {
         return song.copyWith(parts: sanitizedParts);
       }).toList();
       if (legacyChanged) {
-        _prefs.setString(_prefLegacyPartIdsKey, jsonEncode(legacy)).catchError((_) => false);
+        _prefs
+            .setString(_prefLegacyPartIdsKey, jsonEncode(legacy))
+            .catchError((_) => false);
       }
       return result;
     } catch (_) {
@@ -507,7 +617,9 @@ class StorageService {
     _songsCacheMemory = jsonStr;
     try {
       await _prefs.remove(_prefSongsCacheKey);
-      final packed = base64.encode(GZipEncoder().encodeBytes(utf8.encode(jsonStr)));
+      final packed = base64.encode(
+        GZipEncoder().encodeBytes(utf8.encode(jsonStr)),
+      );
       await _prefs.setString(_prefSongsCacheGzKey, packed);
     } catch (_) {
       // Speicher des Browsers voll: Das Verzeichnis bleibt für diese Sitzung
@@ -525,7 +637,9 @@ class StorageService {
     if (jsonStr == null) return [];
     try {
       final list = jsonDecode(jsonStr) as List<dynamic>;
-      return list.map((e) => Setlist.fromJson(e as Map<String, dynamic>)).toList();
+      return list
+          .map((e) => Setlist.fromJson(e as Map<String, dynamic>))
+          .toList();
     } catch (_) {
       return [];
     }
@@ -567,7 +681,10 @@ class StorageService {
   }
 
   Future<void> savePedalSettings(PedalSettings settings) async {
-    await _prefs.setString(_prefPedalSettingsKey, jsonEncode(settings.toJson()));
+    await _prefs.setString(
+      _prefPedalSettingsKey,
+      jsonEncode(settings.toJson()),
+    );
   }
 
   // --- Ignored Missing Parts (Nicht im Original vorhanden) ---
@@ -587,9 +704,15 @@ class StorageService {
     return getIgnoredMissingPartsMap()[songId] ?? const [];
   }
 
-  Future<void> setPartIgnored(String songId, String partName, bool isIgnored) async {
+  Future<void> setPartIgnored(
+    String songId,
+    String partName,
+    bool isIgnored,
+  ) async {
     final map = getIgnoredMissingPartsMap();
-    final list = map[songId] != null ? List<String>.from(map[songId]!) : <String>[];
+    final list = map[songId] != null
+        ? List<String>.from(map[songId]!)
+        : <String>[];
     if (isIgnored) {
       if (!list.contains(partName)) list.add(partName);
     } else {
@@ -603,9 +726,15 @@ class StorageService {
     await _prefs.setString(_prefIgnoredPartsKey, jsonEncode(map));
   }
 
-  Future<void> setPartsIgnored(String songId, List<String> partNames, bool isIgnored) async {
+  Future<void> setPartsIgnored(
+    String songId,
+    List<String> partNames,
+    bool isIgnored,
+  ) async {
     final map = getIgnoredMissingPartsMap();
-    final list = map[songId] != null ? List<String>.from(map[songId]!) : <String>[];
+    final list = map[songId] != null
+        ? List<String>.from(map[songId]!)
+        : <String>[];
     for (final p in partNames) {
       if (isIgnored) {
         if (!list.contains(p)) list.add(p);
@@ -625,7 +754,8 @@ class StorageService {
 
   bool isKonzertmeisterEnabled() {
     // Ohne hinterlegten Kalender-Link des Vereins bleibt der Kalender zunächst aus.
-    return _prefs.getBool(_prefKonzertmeisterEnabledKey) ?? KonzertmeisterService.defaultUrl.isNotEmpty;
+    return _prefs.getBool(_prefKonzertmeisterEnabledKey) ??
+        KonzertmeisterService.defaultUrl.isNotEmpty;
   }
 
   Future<void> setKonzertmeisterEnabled(bool enabled) async {
@@ -633,7 +763,8 @@ class StorageService {
   }
 
   String getKonzertmeisterUrl() {
-    return _prefs.getString(_prefKonzertmeisterUrlKey) ?? KonzertmeisterService.defaultUrl;
+    return _prefs.getString(_prefKonzertmeisterUrlKey) ??
+        KonzertmeisterService.defaultUrl;
   }
 
   Future<void> setKonzertmeisterUrl(String url) async {
@@ -647,7 +778,10 @@ class StorageService {
   }
 
   Future<void> setKonzertmeisterLastSync(DateTime dt) async {
-    await _prefs.setString(_prefKonzertmeisterLastSyncKey, dt.toIso8601String());
+    await _prefs.setString(
+      _prefKonzertmeisterLastSyncKey,
+      dt.toIso8601String(),
+    );
   }
 
   List<KonzertmeisterAppointment> getCachedKonzertmeisterAppointments() {
@@ -655,15 +789,25 @@ class StorageService {
     if (jsonStr == null || jsonStr.isEmpty) return [];
     try {
       final list = jsonDecode(jsonStr) as List<dynamic>;
-      return list.map((e) => KonzertmeisterAppointment.fromJson(e as Map<String, dynamic>)).toList();
+      return list
+          .map(
+            (e) =>
+                KonzertmeisterAppointment.fromJson(e as Map<String, dynamic>),
+          )
+          .toList();
     } catch (_) {
       return [];
     }
   }
 
-  Future<void> saveKonzertmeisterAppointments(List<KonzertmeisterAppointment> appointments) async {
+  Future<void> saveKonzertmeisterAppointments(
+    List<KonzertmeisterAppointment> appointments,
+  ) async {
     final list = appointments.map((a) => a.toJson()).toList();
-    await _prefs.setString(_prefKonzertmeisterAppointmentsKey, jsonEncode(list));
+    await _prefs.setString(
+      _prefKonzertmeisterAppointmentsKey,
+      jsonEncode(list),
+    );
   }
 
   Map<String, String> getKonzertmeisterSetlistAssignments() {
@@ -691,7 +835,10 @@ class StorageService {
     return null;
   }
 
-  Future<void> setKonzertmeisterSetlistAssignment(String appointmentId, String? setlistId) async {
+  Future<void> setKonzertmeisterSetlistAssignment(
+    String appointmentId,
+    String? setlistId,
+  ) async {
     final map = Map<String, String>.from(getKonzertmeisterSetlistAssignments());
     if (setlistId == null || setlistId.isEmpty) {
       map.remove(appointmentId);
@@ -703,6 +850,21 @@ class StorageService {
 
   /// Applies shared club configuration downloaded from Nextcloud
   Future<void> applyClubConfig(Map<String, dynamic> config) async {
+    final webAppUrl = config['webAppUrl'];
+    if (webAppUrl is String && webAppUrl.trim().isNotEmpty) {
+      final uri = Uri.tryParse(webAppUrl.trim());
+      if (uri != null && uri.scheme == 'https' && uri.host.isNotEmpty) {
+        await setSetupWebAppUrl(
+          Uri.parse('${uri.scheme}://${uri.authority}${uri.path}').toString(),
+        );
+      }
+    }
+    final clubName = config['clubName'];
+    if (clubName is String && clubName.trim().isNotEmpty) {
+      await setSetupClubName(clubName.trim());
+    } else {
+      await _prefs.remove(_prefSetupClubNameKey);
+    }
     if (config['konzertmeister'] is Map<String, dynamic>) {
       final km = config['konzertmeister'] as Map<String, dynamic>;
       if (km['enabled'] is bool) {
@@ -715,7 +877,8 @@ class StorageService {
       await setKonzertmeisterUrl(config['konzertmeisterWidgetUrl'] as String);
       await setKonzertmeisterEnabled(true);
     }
-    if (config['defaultCategory'] is String && (config['defaultCategory'] as String).isNotEmpty) {
+    if (config['defaultCategory'] is String &&
+        (config['defaultCategory'] as String).isNotEmpty) {
       await setDefaultCategory(config['defaultCategory'] as String);
     }
   }

@@ -1,13 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../models/nextcloud_account.dart';
 import '../../services/app_config.dart';
 import '../../services/konzertmeister_service.dart';
 import '../../services/nextcloud_service.dart';
+import '../../services/setup_link_parser.dart';
 import '../../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/first_run_guide.dart';
@@ -26,13 +28,16 @@ class _LoginScreenState extends State<LoginScreen> {
   final _serverUrlController = TextEditingController();
   final _usernameController = TextEditingController();
   final _passwordController = TextEditingController();
-  final _rootFolderController = TextEditingController(text: AppConfig.rootFolder);
+  final _rootFolderController = TextEditingController(
+    text: AppConfig.rootFolder,
+  );
 
   bool _isLoading = false;
   bool _isManualTesting = false;
   bool _showManualLogin = false;
   bool _obscurePassword = true;
   bool _clipboardDetected = false;
+  bool _setupLinkDetected = false;
   String? _errorMessage;
 
   static String get _defaultServerUrl => AppConfig.serverUrl;
@@ -46,61 +51,37 @@ class _LoginScreenState extends State<LoginScreen> {
     } else {
       _serverUrlController.text = _defaultServerUrl;
     }
-    
+
     // Check initial deep link
-    final initialRoute = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
-    if (initialRoute.contains('notencloud://') || initialRoute.contains('server=')) {
+    final initialRoute =
+        WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+    if (initialRoute.contains('notencloud://') ||
+        initialRoute.contains('server=')) {
       _parseAndApplyLinkOrText(initialRoute);
+    }
+    if (kIsWeb) {
+      final uri = Uri.base;
+      if (uri.queryParameters.containsKey('server') ||
+          uri.queryParameters.containsKey('folder')) {
+        _parseAndApplyLinkOrText(uri.toString());
+      }
     }
 
     _checkClipboardForServerUrl();
   }
 
-  void _parseAndApplyLinkOrText(String input) {
-    var handled = false;
-    // 1. Check for deep link URI: notencloud://setup?server=...&folder=...
-    final uri = Uri.tryParse(input);
-    if (uri != null && uri.scheme == 'notencloud') {
-      final s = uri.queryParameters['server'];
-      final f = uri.queryParameters['folder'];
-      if (s != null && s.isNotEmpty) {
-        _serverUrlController.text = s;
-        handled = true;
-      }
-      if (f != null && f.isNotEmpty) {
-        _rootFolderController.text = f;
-        handled = true;
-      }
+  void _parseAndApplyLinkOrText(String input, {bool fromClipboard = false}) {
+    final parsed = SetupLinkParser.parse(input);
+    if (parsed.serverUrl != null) {
+      _serverUrlController.text = parsed.serverUrl!;
     }
-
-    // 2. Check for explicit Server: and Notenordner: text
-    final serverMatch = RegExp(r'(?:server(?:\-url)?|adresse):\s*(https?://[^\s\n]+)', caseSensitive: false).firstMatch(input);
-    if (serverMatch != null) {
-      _serverUrlController.text = serverMatch.group(1)!.trim();
-      handled = true;
+    if (parsed.rootFolder != null) {
+      _rootFolderController.text = parsed.rootFolder!;
     }
-
-    final folderMatch = RegExp(r'(?:notenordner|ordner|folder):\s*(/[^\s\n]*)', caseSensitive: false).firstMatch(input);
-    if (folderMatch != null) {
-      _rootFolderController.text = folderMatch.group(1)!.trim();
-      handled = true;
-    }
-
-    // 3. Fallback: Any http/https link with cloud/orchester/nextcloud
-    if (!handled) {
-      final urlMatch = RegExp(r'(https?://[^\s\n]+)').firstMatch(input);
-      if (urlMatch != null) {
-        final url = urlMatch.group(0)!.trim();
-        if (url.contains('cloud') || url.contains('nextcloud') || url.contains('orchester') || url.contains('noten')) {
-          _serverUrlController.text = url;
-          handled = true;
-        }
-      }
-    }
-
-    if (handled && mounted) {
+    if (parsed.isHandled && mounted) {
       setState(() {
-        _clipboardDetected = true;
+        if (fromClipboard) _clipboardDetected = true;
+        if (parsed.isSetupLink) _setupLinkDetected = true;
       });
     }
   }
@@ -118,8 +99,8 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text?.trim();
-      if (text != null && text.isNotEmpty) {
-        _parseAndApplyLinkOrText(text);
+      if (text != null && text.isNotEmpty && mounted && !_setupLinkDetected) {
+        _parseAndApplyLinkOrText(text, fromClipboard: true);
       }
     } catch (_) {}
   }
@@ -129,7 +110,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final data = await Clipboard.getData(Clipboard.kTextPlain);
       final text = data?.text?.trim();
       if (text != null && text.isNotEmpty) {
-        _parseAndApplyLinkOrText(text);
+        _parseAndApplyLinkOrText(text, fromClipboard: true);
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -143,23 +124,41 @@ class _LoginScreenState extends State<LoginScreen> {
     } catch (_) {}
   }
 
-  void _shareSetupLink() {
-    final rawUrl = _serverUrlController.text.trim();
-    final serverUrl = rawUrl.isNotEmpty ? rawUrl : _defaultServerUrl;
-    final folder = _rootFolderController.text.trim().isNotEmpty
-        ? _rootFolderController.text.trim()
-        : AppConfig.rootFolder;
+  Future<void> _openAndroidApp() async {
+    final setupLink = Uri(
+      scheme: 'notencloud',
+      host: 'setup',
+      queryParameters: {
+        'server': _serverUrlController.text.trim(),
+        'folder': _rootFolderController.text.trim(),
+      },
+    );
+    if (await launchUrl(setupLink, mode: LaunchMode.externalApplication)) {
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Falls die App nicht startet, lade sie über den Android-App-Download herunter.',
+          ),
+        ),
+      );
+    }
+  }
 
-    final setupLink = 'notencloud://setup?server=${Uri.encodeQueryComponent(serverUrl)}&folder=${Uri.encodeQueryComponent(folder)}';
-
-    final shareText = '🎵 Notencloud Einrichtung (${AppConfig.clubName}):\n\n'
-        'Tippe auf den Einrichtungs-Link, um Notencloud automatisch mit unserem Archiv zu verbinden:\n'
-        '$setupLink\n\n'
-        '(Alternativ: Server: $serverUrl | Notenordner: $folder)\n\n'
-        'Anschließend in der App einfach auf "Im Browser anmelden" tippen – fertig!';
-
-    Clipboard.setData(ClipboardData(text: setupLink));
-    SharePlus.instance.share(ShareParams(text: shareText, subject: 'Notencloud Einrichtung'));
+  Future<void> _downloadAndroidApp() async {
+    final downloadUri = Uri.parse(AppConfig.androidDownloadUrl);
+    if (await launchUrl(downloadUri, mode: LaunchMode.externalApplication)) {
+      return;
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Der App-Download konnte nicht geöffnet werden.'),
+        ),
+      );
+    }
   }
 
   Future<void> _startBrowserLoginFlow() async {
@@ -176,8 +175,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (flow == null) {
       setState(() {
         _isLoading = false;
-        _errorMessage =
-            'Der Nextcloud-Server konnte unter dieser Adresse nicht erreicht werden. Bitte prüfe die Server-URL.';
+        _errorMessage = 'Der Nextcloud-Server konnte unter dieser Adresse nicht erreicht werden. Bitte prüfe die Server-URL.';
       });
       return;
     }
@@ -186,7 +184,8 @@ class _LoginScreenState extends State<LoginScreen> {
     // Im Browser (Web-App) würde ein Fenster, das erst nach der Serveranfrage
     // geöffnet wird, als Pop-up blockiert. Dort öffnet die Person die
     // Anmeldeseite deshalb selbst über den Knopf im Dialog.
-    if (!kIsWeb && !await launchUrl(loginUri, mode: LaunchMode.externalApplication)) {
+    if (!kIsWeb &&
+        !await launchUrl(loginUri, mode: LaunchMode.externalApplication)) {
       setState(() {
         _isLoading = false;
         _errorMessage = 'Web-Browser konnte nicht automatisch geöffnet werden.';
@@ -202,10 +201,16 @@ class _LoginScreenState extends State<LoginScreen> {
         barrierDismissible: false,
         builder: (dialogCtx) => AlertDialog(
           backgroundColor: AppTheme.darkCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(24),
+          ),
           title: const Row(
             children: [
-              Icon(Icons.open_in_browser_rounded, color: AppTheme.primaryLight, size: 24),
+              Icon(
+                Icons.open_in_browser_rounded,
+                color: AppTheme.primaryLight,
+                size: 24,
+              ),
               SizedBox(width: 12),
               Text(
                 'Im Browser anmelden',
@@ -224,12 +229,17 @@ class _LoginScreenState extends State<LoginScreen> {
                     ? 'Öffne die Anmeldeseite deiner Nextcloud, melde dich wie gewohnt an und tippe auf "Zugriff gewähren".\n\nKomm danach hierher zurück – die App meldet sich von selbst an.'
                     : 'Dein Web-Browser wurde geöffnet.\n\nMelde dich wie gewohnt an und tippe anschließend auf "Zugriff gewähren".',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: AppTheme.darkTextSecondary, height: 1.4),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.darkTextSecondary,
+                  height: 1.4,
+                ),
               ),
               if (kIsWeb) ...[
                 const SizedBox(height: 16),
                 FilledButton.icon(
-                  onPressed: () => launchUrl(loginUri, webOnlyWindowName: '_blank'),
+                  onPressed: () =>
+                      launchUrl(loginUri, webOnlyWindowName: '_blank'),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: const Text('Anmeldeseite öffnen'),
                 ),
@@ -238,7 +248,10 @@ class _LoginScreenState extends State<LoginScreen> {
               Text(
                 'Server: $serverUrl',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                style: const TextStyle(
+                  fontSize: 11,
+                  color: AppTheme.darkTextMuted,
+                ),
               ),
             ],
           ),
@@ -248,7 +261,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 isCancelled = true;
                 Navigator.pop(dialogCtx);
               },
-              child: const Text('Abbrechen', style: TextStyle(color: AppTheme.darkTextMuted)),
+              child: const Text(
+                'Abbrechen',
+                style: TextStyle(color: AppTheme.darkTextMuted),
+              ),
             ),
           ],
         ),
@@ -257,11 +273,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
     // Poll Nextcloud every 1.5 seconds for up to 2.5 minutes
     final startTime = DateTime.now();
-    while (!isCancelled && DateTime.now().difference(startTime).inSeconds < 150) {
+    while (!isCancelled &&
+        DateTime.now().difference(startTime).inSeconds < 150) {
       await Future.delayed(const Duration(milliseconds: 1500));
       if (isCancelled || !mounted) break;
 
-      final creds = await NextcloudService.pollLoginFlow(flow.pollEndpoint, flow.pollToken);
+      final creds = await NextcloudService.pollLoginFlow(
+        flow.pollEndpoint,
+        flow.pollToken,
+      );
       if (creds != null) {
         if (mounted && Navigator.canPop(context)) {
           Navigator.pop(context); // Close dialog
@@ -362,28 +382,162 @@ class _LoginScreenState extends State<LoginScreen> {
     final service = NextcloudService(account);
     unawaited(service.ensureSetlistFolderExists());
 
-    // Check if club configuration already exists in Nextcloud
-    final clubConfig = await service.fetchClubConfig();
+    Map<String, dynamic>? fetchedConfig;
+    try {
+      fetchedConfig = await service.fetchClubConfig();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Vereinskonfiguration konnte nicht gelesen werden. Es wurde nichts überschrieben. ($error)',
+            ),
+          ),
+        );
+        await _navigateToMain();
+      }
+      return;
+    }
 
-    if (clubConfig != null) {
-      // Configuration found on Nextcloud! Apply it automatically
-      await widget.storageService.applyClubConfig(clubConfig);
-      final kmService = KonzertmeisterService(storageService: widget.storageService);
+    final config = Map<String, dynamic>.from(fetchedConfig ?? {});
+    Map<String, dynamic>? configToApply = fetchedConfig;
+    var configNeedsUpload = false;
+    if (kIsWeb &&
+        (config['clubName'] is! String ||
+            (config['clubName'] as String).trim().isEmpty) &&
+        AppConfig.clubName.trim().isNotEmpty) {
+      config['clubName'] = AppConfig.clubName.trim();
+      configNeedsUpload = true;
+    }
+    final configuredWebAppUrl = config['webAppUrl'];
+    var webAppUrl = configuredWebAppUrl is String
+        ? _normalizeWebAppUrl(configuredWebAppUrl)
+        : null;
+
+    if (webAppUrl == null) {
+      webAppUrl = _webAppUrlFromBrowser();
+      webAppUrl ??= mounted ? await _askForWebAppUrl() : null;
+      if (webAppUrl != null) configNeedsUpload = true;
+    }
+
+    if (webAppUrl != null) {
+      config['webAppUrl'] = webAppUrl;
+      if (configNeedsUpload) {
+        config.putIfAbsent('version', () => 1);
+        final saved = await service.uploadClubConfig(config);
+        if (saved) {
+          await widget.storageService.setSetupWebAppUrl(webAppUrl);
+          configToApply = config;
+        } else if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Die Vereinskonfiguration konnte nicht gespeichert werden. Es wurde nichts überschrieben.',
+              ),
+            ),
+          );
+        }
+      }
+    }
+
+    if (configToApply != null) {
+      await widget.storageService.applyClubConfig(configToApply);
+      final kmService = KonzertmeisterService(
+        storageService: widget.storageService,
+      );
       unawaited(kmService.fetchAppointments(forceRefresh: true));
+    }
 
-      if (mounted) {
-        _navigateToMain();
-      }
-    } else {
-      // No configuration found on Nextcloud! Offer initial club setup
-      if (mounted) {
-        await _showInitialClubSetupModal(service);
-      }
+    final hasKonzertmeisterConfig =
+        config['konzertmeister'] is Map<String, dynamic> ||
+        config['konzertmeisterWidgetUrl'] is String;
+    final dismissed = widget.storageService.hasDismissedInitialClubSetup(
+      account,
+    );
+    if (mounted && !hasKonzertmeisterConfig && !dismissed) {
+      await _showInitialClubSetupModal(
+        service,
+        webAppUrl: webAppUrl,
+        existingConfig: config,
+      );
+    } else if (mounted) {
+      await _navigateToMain();
     }
   }
 
-  Future<void> _showInitialClubSetupModal(NextcloudService ncService) async {
-    final kmUrlController = TextEditingController(text: widget.storageService.getKonzertmeisterUrl());
+  String? _webAppUrlFromBrowser() {
+    if (!kIsWeb) return null;
+    return _normalizeWebAppUrl(Uri.base.toString());
+  }
+
+  String? _normalizeWebAppUrl(String value) {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+    return Uri.parse('${uri.scheme}://${uri.authority}${uri.path}').toString();
+  }
+
+  Future<String?> _askForWebAppUrl() async {
+    final controller = TextEditingController();
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Vereins-Web-App verknüpfen'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Damit alle Mitglieder denselben Einrichtungslink nutzen können, wird die HTTPS-Adresse eurer Web-App einmal für den Verein gespeichert.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'HTTPS-Adresse der Web-App',
+                hintText: 'https://noten.mein-verein.de/',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Später'),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Für den Verein speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (value == null || value.isEmpty) return null;
+    final normalizedUrl = _normalizeWebAppUrl(value);
+    if (normalizedUrl == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Bitte eine gültige HTTPS-Adresse eingeben.'),
+          ),
+        );
+      }
+      return null;
+    }
+    return normalizedUrl;
+  }
+
+  Future<void> _showInitialClubSetupModal(
+    NextcloudService ncService, {
+    String? webAppUrl,
+    required Map<String, dynamic> existingConfig,
+  }) async {
+    final kmUrlController = TextEditingController(
+      text: widget.storageService.getKonzertmeisterUrl(),
+    );
     bool isEnabled = true;
     bool isSaving = false;
 
@@ -429,7 +583,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(Icons.event_available_rounded, color: Colors.white, size: 22),
+                    child: const Icon(
+                      Icons.event_available_rounded,
+                      color: Colors.white,
+                      size: 22,
+                    ),
                   ),
                   const SizedBox(width: 14),
                   const Expanded(
@@ -438,11 +596,17 @@ class _LoginScreenState extends State<LoginScreen> {
                       children: [
                         Text(
                           'Vereinskalender einrichten',
-                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 18,
+                          ),
                         ),
                         Text(
                           'Konzertmeister Auftritte & Setlisten',
-                          style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.darkTextMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -460,14 +624,22 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: const Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.info_outline_rounded, color: Color(0xFF2BA9E0), size: 20),
+                    Icon(
+                      Icons.info_outline_rounded,
+                      color: Color(0xFF2BA9E0),
+                      size: 20,
+                    ),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         'In eurer Nextcloud wurde noch keine Konzertmeister-Verbindung gefunden.\n\n'
                         'Möchtest du Konzertmeister für das gesamte Orchester aktivieren? '
                         'Wenn du es hier speicherst, haben alle anderen Mitglieder die Auftritte und Setlisten automatisch verfügbar!',
-                        style: TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary, height: 1.4),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.darkTextSecondary,
+                          height: 1.4,
+                        ),
                       ),
                     ),
                   ],
@@ -476,8 +648,14 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 16),
               SwitchListTile.adaptive(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Konzertmeister für den Verein aktivieren', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                subtitle: const Text('Auftritte automatisch laden und Setlisten zuweisen', style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted)),
+                title: const Text(
+                  'Konzertmeister für den Verein aktivieren',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                subtitle: const Text(
+                  'Auftritte automatisch laden und Setlisten zuweisen',
+                  style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                ),
                 value: isEnabled,
                 activeThumbColor: const Color(0xFF0284C7),
                 onChanged: (val) {
@@ -492,8 +670,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   decoration: InputDecoration(
                     labelText: 'Konzertmeister Widget URL',
                     hintText: 'https://rest.konzertmeister.app/...',
-                    helperText: 'Link aus Konzertmeister › Webseiten-Einbindung',
-                    helperStyle: const TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                    helperText:
+                        'Link aus Konzertmeister › Webseiten-Einbindung',
+                    helperStyle: const TextStyle(
+                      fontSize: 11,
+                      color: AppTheme.darkTextMuted,
+                    ),
                     suffixIcon: IconButton(
                       icon: const Icon(Icons.refresh_rounded, size: 18),
                       tooltip: 'Standard-URL wiederherstellen',
@@ -512,13 +694,22 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: OutlinedButton.styleFrom(
                         foregroundColor: AppTheme.darkTextMuted,
                         side: const BorderSide(color: AppTheme.darkBorder),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
-                      onPressed: isSaving ? null : () {
-                        Navigator.pop(ctx);
-                        _navigateToMain();
-                      },
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              await widget.storageService
+                                  .dismissInitialClubSetup(
+                                    widget.storageService.getAccount(),
+                                  );
+                              if (!ctx.mounted) return;
+                              Navigator.pop(ctx);
+                              if (mounted) await _navigateToMain();
+                            },
                       child: const Text('Überspringen'),
                     ),
                   ),
@@ -529,7 +720,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF0284C7),
                         foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                       ),
                       onPressed: isSaving
@@ -540,21 +733,36 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ? kmUrlController.text.trim()
                                   : KonzertmeisterService.defaultUrl;
 
-                              final config = {
-                                'version': 1,
-                                'konzertmeister': {
-                                  'enabled': isEnabled,
-                                  'widgetUrl': url,
-                                },
-                                'defaultCategory': 'Aktuelle Noten',
-                              };
+                              final config =
+                                  Map<String, dynamic>.from(existingConfig)
+                                    ..putIfAbsent('version', () => 1)
+                                    ..addAll({
+                                      if (webAppUrl != null &&
+                                          webAppUrl.isNotEmpty)
+                                        'webAppUrl': webAppUrl,
+                                      'konzertmeister': {
+                                        'enabled': isEnabled,
+                                        'widgetUrl': url,
+                                      },
+                                      'defaultCategory': 'Aktuelle Noten',
+                                    });
 
-                              await ncService.uploadClubConfig(config);
-                              await widget.storageService.applyClubConfig(config);
+                              final saved = await ncService.uploadClubConfig(
+                                config,
+                              );
+                              await widget.storageService.applyClubConfig(
+                                config,
+                              );
 
                               if (isEnabled) {
-                                final kmService = KonzertmeisterService(storageService: widget.storageService);
-                                unawaited(kmService.fetchAppointments(forceRefresh: true));
+                                final kmService = KonzertmeisterService(
+                                  storageService: widget.storageService,
+                                );
+                                unawaited(
+                                  kmService.fetchAppointments(
+                                    forceRefresh: true,
+                                  ),
+                                );
                               }
 
                               if (ctx.mounted) {
@@ -562,18 +770,34 @@ class _LoginScreenState extends State<LoginScreen> {
                               }
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                    backgroundColor: Color(0xFF0284C7),
-                                    content: Text('Konzertmeister erfolgreich für das gesamte Orchester eingerichtet!'),
+                                  SnackBar(
+                                    backgroundColor: saved
+                                        ? const Color(0xFF0284C7)
+                                        : AppTheme.rose,
+                                    content: Text(
+                                      saved
+                                          ? 'Vereinskonfiguration erfolgreich in Nextcloud gespeichert!'
+                                          : 'Vereinskonfiguration konnte nicht in Nextcloud gespeichert werden.',
+                                    ),
                                   ),
                                 );
                                 _navigateToMain();
                               }
                             },
                       icon: isSaving
-                          ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
                           : const Icon(Icons.cloud_upload_rounded, size: 18),
-                      label: const Text('In Nextcloud speichern', style: TextStyle(fontWeight: FontWeight.bold)),
+                      label: const Text(
+                        'In Nextcloud speichern',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ),
                 ],
@@ -593,16 +817,17 @@ class _LoginScreenState extends State<LoginScreen> {
       widget.storageService,
       loadLibrary: account.isValidated
           ? (onProgress) => NextcloudService(account).scanLibrary(
-                existingCachedSongs: widget.storageService.getCachedSongs(),
-                onProgress: onProgress,
-              )
+              existingCachedSongs: widget.storageService.getCachedSongs(),
+              onProgress: onProgress,
+            )
           : null,
     );
     if (!mounted) return;
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
-        builder: (_) => MainNavigationScreen(storageService: widget.storageService),
+        builder: (_) =>
+            MainNavigationScreen(storageService: widget.storageService),
       ),
     );
   }
@@ -611,7 +836,8 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.pushReplacement(
       context,
       MaterialPageRoute(
-        builder: (_) => MainNavigationScreen(storageService: widget.storageService),
+        builder: (_) =>
+            MainNavigationScreen(storageService: widget.storageService),
       ),
     );
   }
@@ -710,7 +936,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           if (_clipboardDetected)
                             Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
                               decoration: BoxDecoration(
                                 color: AppTheme.emerald.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(10),
@@ -718,11 +947,19 @@ class _LoginScreenState extends State<LoginScreen> {
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.check_rounded, color: AppTheme.emerald, size: 12),
+                                  Icon(
+                                    Icons.check_rounded,
+                                    color: AppTheme.emerald,
+                                    size: 12,
+                                  ),
                                   SizedBox(width: 4),
                                   Text(
                                     'Aus Zwischenablage',
-                                    style: TextStyle(fontSize: 10, color: AppTheme.emerald, fontWeight: FontWeight.bold),
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      color: AppTheme.emerald,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -743,19 +980,20 @@ class _LoginScreenState extends State<LoginScreen> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               IconButton(
-                                icon: const Icon(Icons.content_paste_rounded, size: 18),
+                                icon: const Icon(
+                                  Icons.content_paste_rounded,
+                                  size: 18,
+                                ),
                                 tooltip: 'Aus Zwischenablage einfügen',
                                 onPressed: _pasteFromClipboard,
-                              ),
-                              IconButton(
-                                icon: const Icon(Icons.share_rounded, size: 18),
-                                tooltip: 'Einrichtungs-Link teilen',
-                                onPressed: _shareSetupLink,
                               ),
                             ],
                           ),
                           helperText: 'Server-Adresse deiner Vereins-Nextcloud',
-                          helperStyle: const TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                          helperStyle: const TextStyle(
+                            fontSize: 11,
+                            color: AppTheme.darkTextMuted,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 20),
@@ -783,19 +1021,32 @@ class _LoginScreenState extends State<LoginScreen> {
                             backgroundColor: Colors.transparent,
                             shadowColor: Colors.transparent,
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                            ),
                           ),
                           onPressed: _isLoading ? null : _startBrowserLoginFlow,
                           icon: _isLoading
                               ? const SizedBox(
                                   width: 20,
                                   height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
                                 )
-                              : const Icon(Icons.open_in_browser_rounded, size: 22),
+                              : const Icon(
+                                  Icons.open_in_browser_rounded,
+                                  size: 22,
+                                ),
                           label: Text(
-                            _isLoading ? 'Warte auf Bestätigung...' : 'Im Browser anmelden',
-                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                            _isLoading
+                                ? 'Warte auf Bestätigung...'
+                                : 'Im Browser anmelden',
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
                       ),
@@ -804,7 +1055,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       const Text(
                         'Öffnet deine Nextcloud im Web-Browser. Einfach anmelden und auf "Zugriff gewähren" tippen.',
                         textAlign: TextAlign.center,
-                        style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted, height: 1.3),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.darkTextMuted,
+                          height: 1.3,
+                        ),
                       ),
 
                       if (_errorMessage != null) ...[
@@ -813,17 +1068,26 @@ class _LoginScreenState extends State<LoginScreen> {
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             color: AppTheme.rose.withValues(alpha: 0.12),
-                            border: Border.all(color: AppTheme.rose.withValues(alpha: 0.3)),
+                            border: Border.all(
+                              color: AppTheme.rose.withValues(alpha: 0.3),
+                            ),
                             borderRadius: BorderRadius.circular(12),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.error_outline_rounded, color: AppTheme.rose, size: 20),
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                color: AppTheme.rose,
+                                size: 20,
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   _errorMessage!,
-                                  style: const TextStyle(color: AppTheme.rose, fontSize: 12),
+                                  style: const TextStyle(
+                                    color: AppTheme.rose,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
                             ],
@@ -835,23 +1099,67 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
                 const SizedBox(height: 20),
 
+                if (kIsWeb &&
+                    defaultTargetPlatform == TargetPlatform.android) ...[
+                  if (_setupLinkDetected) ...[
+                    OutlinedButton.icon(
+                      onPressed: _openAndroidApp,
+                      icon: const Icon(Icons.open_in_new_rounded),
+                      label: const Text('In der Android-App öffnen'),
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text(
+                        'Falls sich die App nicht öffnet, kannst du sie mit dem Download-Button installieren.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.darkTextMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  OutlinedButton.icon(
+                    onPressed: _downloadAndroidApp,
+                    icon: const Icon(Icons.download_rounded),
+                    label: const Text('Android-App herunterladen'),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+
                 // Manual Login (Dezent / Ausklappbar)
                 Material(
                   color: AppTheme.darkCard.withValues(alpha: 0.5),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(color: AppTheme.darkBorder.withValues(alpha: 0.6)),
+                    side: BorderSide(
+                      color: AppTheme.darkBorder.withValues(alpha: 0.6),
+                    ),
                   ),
                   child: Theme(
-                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
                     child: ExpansionTile(
                       initiallyExpanded: _showManualLogin,
-                      onExpansionChanged: (exp) => setState(() => _showManualLogin = exp),
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                      leading: const Icon(Icons.tune_rounded, size: 18, color: AppTheme.darkTextMuted),
+                      onExpansionChanged: (exp) =>
+                          setState(() => _showManualLogin = exp),
+                      tilePadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 2,
+                      ),
+                      leading: const Icon(
+                        Icons.tune_rounded,
+                        size: 18,
+                        color: AppTheme.darkTextMuted,
+                      ),
                       title: const Text(
                         'Manuelle Anmeldung (Passwort / Token)',
-                        style: TextStyle(fontSize: 13, color: AppTheme.darkTextSecondary, fontWeight: FontWeight.w500),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.darkTextSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       children: [
@@ -861,7 +1169,10 @@ class _LoginScreenState extends State<LoginScreen> {
                           controller: _usernameController,
                           decoration: const InputDecoration(
                             labelText: 'Benutzername / E-Mail',
-                            prefixIcon: Icon(Icons.account_circle_rounded, size: 20),
+                            prefixIcon: Icon(
+                              Icons.account_circle_rounded,
+                              size: 20,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 10),
@@ -870,13 +1181,20 @@ class _LoginScreenState extends State<LoginScreen> {
                           obscureText: _obscurePassword,
                           decoration: InputDecoration(
                             labelText: 'Passwort oder App-Token',
-                            prefixIcon: const Icon(Icons.lock_rounded, size: 20),
+                            prefixIcon: const Icon(
+                              Icons.lock_rounded,
+                              size: 20,
+                            ),
                             suffixIcon: IconButton(
                               icon: Icon(
-                                _obscurePassword ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                                _obscurePassword
+                                    ? Icons.visibility_off_rounded
+                                    : Icons.visibility_rounded,
                                 size: 18,
                               ),
-                              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                              onPressed: () => setState(
+                                () => _obscurePassword = !_obscurePassword,
+                              ),
                             ),
                           ),
                         ),
@@ -894,18 +1212,29 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: OutlinedButton.styleFrom(
                             minimumSize: const Size.fromHeight(46),
                             foregroundColor: AppTheme.primaryLight,
-                            side: const BorderSide(color: AppTheme.primaryLight),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            side: const BorderSide(
+                              color: AppTheme.primaryLight,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
                           onPressed: _isManualTesting ? null : _manualLogin,
                           icon: _isManualTesting
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryLight),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: AppTheme.primaryLight,
+                                  ),
                                 )
                               : const Icon(Icons.login_rounded, size: 18),
-                          label: Text(_isManualTesting ? 'Verbinde...' : 'Mit Passwort verbinden'),
+                          label: Text(
+                            _isManualTesting
+                                ? 'Verbinde...'
+                                : 'Mit Passwort verbinden',
+                          ),
                         ),
                       ],
                     ),
@@ -918,7 +1247,10 @@ class _LoginScreenState extends State<LoginScreen> {
                   onPressed: _skipToOfflineMode,
                   child: const Text(
                     'Ohne Cloud fortfahren (Offline-Modus)',
-                    style: TextStyle(color: AppTheme.darkTextMuted, fontSize: 13),
+                    style: TextStyle(
+                      color: AppTheme.darkTextMuted,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ],

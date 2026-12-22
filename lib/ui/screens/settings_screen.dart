@@ -1,12 +1,15 @@
 import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../models/musician_profile.dart';
 import '../../models/nextcloud_account.dart';
 import '../../services/app_config.dart';
@@ -15,6 +18,7 @@ import '../../services/konzertmeister_service.dart';
 import '../../services/nextcloud_service.dart';
 import '../../services/pedal_service.dart';
 import '../../services/storage_service.dart';
+import '../../services/setup_qr_pdf_service.dart';
 import '../../services/update_service.dart';
 import '../../services/voice_matcher.dart';
 import '../theme/app_theme.dart';
@@ -75,6 +79,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
   DateTime? _kmLastSync;
   final _kmUrlController = TextEditingController();
 
+  String get _setupClubName {
+    final savedName = widget.storageService.getSetupClubName().trim();
+    if (savedName.isNotEmpty) return savedName;
+    return kIsWeb ? AppConfig.clubName : 'Euer Verein';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -97,13 +107,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
     UpdateService.downloadProgress.addListener(_onUpdateDownloadProgress);
     _onUpdateDownloadProgress();
 
-    PackageInfo.fromPlatform().then((info) {
-      if (mounted) {
-        setState(() {
-          _installedVersion = info.version;
-        });
-      }
-    }).catchError((_) {});
+    PackageInfo.fromPlatform()
+        .then((info) {
+          if (mounted) {
+            setState(() {
+              _installedVersion = info.version;
+            });
+          }
+        })
+        .catchError((_) {});
   }
 
   @override
@@ -132,7 +144,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Future<void> _syncKonzertmeister() async {
     setState(() => _isKmSyncing = true);
     try {
-      final service = KonzertmeisterService(storageService: widget.storageService);
+      final service = KonzertmeisterService(
+        storageService: widget.storageService,
+      );
       final list = await service.fetchAppointments(forceRefresh: true);
       if (mounted) {
         setState(() {
@@ -142,7 +156,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF0284C7),
-            content: Text('${list.length} Konzertmeister Auftritte erfolgreich synchronisiert!'),
+            content: Text(
+              '${list.length} Konzertmeister Auftritte erfolgreich synchronisiert!',
+            ),
           ),
         );
       }
@@ -190,7 +206,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _isLearningCustomNext = false;
         _pedalSettings = updated;
-        _setTesterFeedback('Nächste Seite belegt mit: ${event.logicalKey.keyLabel}', AppTheme.emerald);
+        _setTesterFeedback(
+          'Nächste Seite belegt mit: ${event.logicalKey.keyLabel}',
+          AppTheme.emerald,
+        );
       });
       widget.storageService.savePedalSettings(updated);
       return true;
@@ -204,18 +223,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _isLearningCustomPrev = false;
         _pedalSettings = updated;
-        _setTesterFeedback('Vorherige Seite belegt mit: ${event.logicalKey.keyLabel}', AppTheme.primaryLight);
+        _setTesterFeedback(
+          'Vorherige Seite belegt mit: ${event.logicalKey.keyLabel}',
+          AppTheme.primaryLight,
+        );
       });
       widget.storageService.savePedalSettings(updated);
       return true;
     }
 
     if (_pedalSettings.isNextKey(event.logicalKey)) {
-      _setTesterFeedback('NÄCHSTE SEITE (${event.logicalKey.keyLabel})', AppTheme.emerald);
+      _setTesterFeedback(
+        'NÄCHSTE SEITE (${event.logicalKey.keyLabel})',
+        AppTheme.emerald,
+      );
     } else if (_pedalSettings.isPrevKey(event.logicalKey)) {
-      _setTesterFeedback('VORHERIGE SEITE (${event.logicalKey.keyLabel})', AppTheme.primaryLight);
+      _setTesterFeedback(
+        'VORHERIGE SEITE (${event.logicalKey.keyLabel})',
+        AppTheme.primaryLight,
+      );
     } else {
-      _setTesterFeedback('Taste empfangen: ${event.logicalKey.keyLabel} (nicht belegt)', AppTheme.amber);
+      _setTesterFeedback(
+        'Taste empfangen: ${event.logicalKey.keyLabel} (nicht belegt)',
+        AppTheme.amber,
+      );
     }
     return false;
   }
@@ -263,7 +294,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await _saveAccount();
     if (!_account.isConfigured) {
       setState(() {
-        _connectionTestResult = 'Bitte Server-URL, Benutzername und Passwort ausfüllen.';
+        _connectionTestResult =
+            'Bitte Server-URL, Benutzername und Passwort ausfüllen.';
         _isConnectionSuccess = false;
       });
       return;
@@ -314,11 +346,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final loginUri = Uri.parse(flow.loginUrl);
     // Web-App: Ein Fenster, das erst nach der Serveranfrage aufgeht, würde als
     // Pop-up blockiert. Dort öffnet die Person die Anmeldeseite per Knopf im Dialog.
-    if (!kIsWeb && !await launchUrl(loginUri, mode: LaunchMode.externalApplication)) {
+    if (!kIsWeb &&
+        !await launchUrl(loginUri, mode: LaunchMode.externalApplication)) {
       setState(() {
         _isTestingConnection = false;
         _isConnectionSuccess = false;
-        _connectionTestResult = 'Web-Browser konnte nicht automatisch geöffnet werden.';
+        _connectionTestResult =
+            'Web-Browser konnte nicht automatisch geöffnet werden.';
       });
       return;
     }
@@ -331,12 +365,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         barrierDismissible: false,
         builder: (dialogCtx) => AlertDialog(
           backgroundColor: AppTheme.darkCard,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: const Row(
             children: [
               Icon(Icons.open_in_browser_rounded, color: AppTheme.primaryLight),
               SizedBox(width: 10),
-              Text('Im Browser anmelden', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+              Text(
+                'Im Browser anmelden',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
+              ),
             ],
           ),
           content: Column(
@@ -349,12 +388,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? 'Öffne die Anmeldeseite deiner Nextcloud, melde dich wie gewohnt an und tippe auf "Zugriff gewähren".\n\nKomm danach hierher zurück – die App meldet sich von selbst an.'
                     : 'Dein Web-Browser wurde geöffnet.\n\nBitte melde dich wie gewohnt an und tippe auf "Zugriff gewähren".',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: AppTheme.darkTextSecondary),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.darkTextSecondary,
+                ),
               ),
               if (kIsWeb) ...[
                 const SizedBox(height: 16),
                 FilledButton.icon(
-                  onPressed: () => launchUrl(loginUri, webOnlyWindowName: '_blank'),
+                  onPressed: () =>
+                      launchUrl(loginUri, webOnlyWindowName: '_blank'),
                   icon: const Icon(Icons.open_in_new_rounded, size: 18),
                   label: const Text('Anmeldeseite öffnen'),
                 ),
@@ -367,7 +410,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 isCancelled = true;
                 Navigator.pop(dialogCtx);
               },
-              child: const Text('Abbrechen', style: TextStyle(color: AppTheme.darkTextMuted)),
+              child: const Text(
+                'Abbrechen',
+                style: TextStyle(color: AppTheme.darkTextMuted),
+              ),
             ),
           ],
         ),
@@ -376,11 +422,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     // Poll Nextcloud every 1.5 seconds for up to 2.5 minutes
     final startTime = DateTime.now();
-    while (!isCancelled && DateTime.now().difference(startTime).inSeconds < 150) {
+    while (!isCancelled &&
+        DateTime.now().difference(startTime).inSeconds < 150) {
       await Future.delayed(const Duration(milliseconds: 1500));
       if (isCancelled || !mounted) break;
 
-      final creds = await NextcloudService.pollLoginFlow(flow.pollEndpoint, flow.pollToken);
+      final creds = await NextcloudService.pollLoginFlow(
+        flow.pollEndpoint,
+        flow.pollToken,
+      );
       if (creds != null) {
         if (mounted && Navigator.canPop(context)) {
           Navigator.pop(context); // Close waiting dialog
@@ -424,7 +474,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.darkCard,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Text('Nextcloud trennen?', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: const Text(
+          'Nextcloud trennen?',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
         content: const Text(
           'Möchtest du das aktuelle Nextcloud-Konto abmelden? Bereits heruntergeladene Noten bleiben auf dem Gerät erhalten.',
           style: TextStyle(color: AppTheme.darkTextSecondary, fontSize: 13),
@@ -432,7 +485,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Abbrechen', style: TextStyle(color: AppTheme.darkTextMuted)),
+            child: const Text(
+              'Abbrechen',
+              style: TextStyle(color: AppTheme.darkTextMuted),
+            ),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
@@ -447,7 +503,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
 
     if (confirmed == true) {
-      const emptyAccount = NextcloudAccount(serverUrl: '', username: '', password: '');
+      const emptyAccount = NextcloudAccount(
+        serverUrl: '',
+        username: '',
+        password: '',
+      );
       await widget.storageService.saveAccount(emptyAccount);
       setState(() {
         _account = emptyAccount;
@@ -459,14 +519,122 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (mounted) {
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (_) => LoginScreen(storageService: widget.storageService)),
+          MaterialPageRoute(
+            builder: (_) => LoginScreen(storageService: widget.storageService),
+          ),
           (route) => false,
         );
       }
     }
   }
 
-  void _shareConnectionInfo() {
+  Uri? _parseWebAppBaseUrl(String value) {
+    final uri = Uri.tryParse(value.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return null;
+    return Uri.parse('${uri.scheme}://${uri.authority}${uri.path}');
+  }
+
+  Future<Uri?> _askForWebAppBaseUrl(String initialValue) async {
+    final controller = TextEditingController(text: initialValue);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Vereins-Web-App verknüpfen'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Der universelle Einrichtungslink öffnet diese selbst gehostete Web-App auf Android und iPad.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              keyboardType: TextInputType.url,
+              decoration: const InputDecoration(
+                labelText: 'HTTPS-Adresse der Web-App',
+                hintText: 'https://noten.mein-verein.de/',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Abbrechen'),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    if (value == null || value.isEmpty) return null;
+    final baseUri = _parseWebAppBaseUrl(value);
+    if (baseUri == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Bitte eine gültige HTTPS-Adresse eingeben.'),
+          ),
+        );
+      }
+      return null;
+    }
+    try {
+      final service = NextcloudService(_account);
+      final config = await service.fetchClubConfig() ?? <String, dynamic>{};
+      config['webAppUrl'] = baseUri.toString();
+      widget.storageService.addMissingSetupConfigFields(
+        config,
+        fallbackClubName: kIsWeb ? AppConfig.clubName : null,
+      );
+      config.putIfAbsent('version', () => 1);
+      if (!await service.uploadClubConfig(config)) {
+        throw StateError(
+          'Nextcloud hat die Vereinskonfiguration nicht gespeichert.',
+        );
+      }
+      await widget.storageService.setSetupWebAppUrl(baseUri.toString());
+      await widget.storageService.applyClubConfig(config);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Web-App-Adresse konnte nicht vereinsweit gespeichert werden: $error',
+            ),
+          ),
+        );
+      }
+      return null;
+    }
+    return baseUri;
+  }
+
+  Future<Uri?> _resolveWebAppBaseUrl() async {
+    if (kIsWeb) {
+      final uri = Uri.base;
+      return Uri.parse('${uri.scheme}://${uri.authority}${uri.path}');
+    }
+    final config = await NextcloudService(_account).fetchClubConfig();
+    if (config != null) {
+      await widget.storageService.applyClubConfig(config);
+      final configuredUrl = config['webAppUrl'];
+      if (configuredUrl is String) {
+        final parsed = _parseWebAppBaseUrl(configuredUrl);
+        if (parsed != null) return parsed;
+      }
+    }
+    final savedUrl = widget.storageService.getSetupWebAppUrl();
+    return _parseWebAppBaseUrl(savedUrl) ?? _askForWebAppBaseUrl(savedUrl);
+  }
+
+  String _buildClubSetupLink(Uri webAppBaseUrl) {
     final server = _serverUrlController.text.trim().isNotEmpty
         ? _serverUrlController.text.trim()
         : AppConfig.serverUrl;
@@ -474,16 +642,241 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ? _rootFolderController.text.trim()
         : AppConfig.rootFolder;
 
-    final setupLink = 'notencloud://setup?server=${Uri.encodeQueryComponent(server)}&folder=${Uri.encodeQueryComponent(folder)}';
+    return webAppBaseUrl
+        .replace(queryParameters: {'server': server, 'folder': folder})
+        .toString();
+  }
 
-    final text = '🎵 Notencloud Einrichtung (${AppConfig.clubName}):\n\n'
-        'Tippe auf den Einrichtungs-Link, um Notencloud automatisch mit unserem Archiv zu verbinden:\n'
-        '$setupLink\n\n'
-        '(Alternativ: Server: $server | Notenordner: $folder)\n\n'
-        'Anschließend in der App einfach auf "Im Browser anmelden" tippen – fertig!';
+  Rect? _shareOrigin(BuildContext actionContext) {
+    final renderObject = actionContext.findRenderObject();
+    if (renderObject is! RenderBox) return null;
+    return renderObject.localToGlobal(Offset.zero) & renderObject.size;
+  }
 
-    Clipboard.setData(ClipboardData(text: setupLink));
-    SharePlus.instance.share(ShareParams(text: text, subject: 'Notencloud Einrichtung'));
+  String _setupShareText(String setupLink) =>
+      'Notencloud-Einrichtung für $_setupClubName:\n$setupLink\n\n'
+      'Der Link trägt Server und Notenordner ein. Danach meldet sich jedes Mitglied mit dem eigenen Konto an.';
+
+  Future<void> _shareSetupLink(String setupLink, Rect? shareOrigin) async {
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          text: _setupShareText(setupLink),
+          subject: 'Notencloud-Einrichtung - $_setupClubName',
+          sharePositionOrigin: shareOrigin,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Einrichtungs-Link konnte nicht geteilt werden: $error',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareSetupImage(String setupLink, Rect? shareOrigin) async {
+    try {
+      final image = await SetupQrPdfService.createImageShareFile(setupLink);
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [image],
+          text: _setupShareText(setupLink),
+          subject: 'Notencloud-QR-Code - $_setupClubName',
+          sharePositionOrigin: shareOrigin,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text('QR-Code konnte nicht geteilt werden: $error'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _shareSetupPdf(String setupLink, Rect? shareOrigin) async {
+    try {
+      final file = await SetupQrPdfService.createShareFile(
+        setupLink: setupLink,
+        clubName: _setupClubName,
+      );
+      if (!mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [file],
+          subject: 'Notencloud Einrichtung - $_setupClubName',
+          sharePositionOrigin: shareOrigin,
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Einrichtungs-PDF konnte nicht erstellt werden: $error',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _showConnectionQr() async {
+    Uri? webAppBaseUrl;
+    try {
+      webAppBaseUrl = await _resolveWebAppBaseUrl();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Vereinskonfiguration konnte nicht gelesen werden: $error',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (webAppBaseUrl == null || !mounted) return;
+    final setupLink = _buildClubSetupLink(webAppBaseUrl);
+    final clubName = _setupClubName;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final qrSize = (screenWidth * 0.68).clamp(220.0, 380.0);
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor: AppTheme.darkCard,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560, maxHeight: 760),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$clubName einrichten',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Mit der Tablet-Kamera scannen. Server und Notenordner werden automatisch eingetragen.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppTheme.darkTextSecondary),
+                ),
+                const SizedBox(height: 18),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: QrImageView(
+                    data: setupLink,
+                    version: QrVersions.auto,
+                    size: qrSize,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                const Text(
+                  'Der Code enthält keine Zugangsdaten. Jedes Mitglied meldet sich mit dem eigenen Nextcloud-Konto an.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                ),
+                if (!kIsWeb)
+                  TextButton(
+                    onPressed: () async {
+                      Navigator.pop(dialogContext);
+                      final updated = await _askForWebAppBaseUrl(
+                        webAppBaseUrl.toString(),
+                      );
+                      if (updated != null && mounted) {
+                        await _showConnectionQr();
+                      }
+                    },
+                    child: const Text('Web-App-Adresse ändern'),
+                  ),
+                const SizedBox(height: 20),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(ClipboardData(text: setupLink));
+                        if (!mounted || !dialogContext.mounted) return;
+                        Navigator.pop(dialogContext);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Einrichtungs-Link kopiert'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded),
+                      label: const Text('Link kopieren'),
+                    ),
+                    Builder(
+                      builder: (actionContext) => OutlinedButton.icon(
+                        onPressed: () {
+                          final origin = _shareOrigin(actionContext);
+                          Navigator.pop(dialogContext);
+                          _shareSetupLink(setupLink, origin);
+                        },
+                        icon: const Icon(Icons.link_rounded),
+                        label: const Text('Link teilen'),
+                      ),
+                    ),
+                    Builder(
+                      builder: (actionContext) => OutlinedButton.icon(
+                        onPressed: () {
+                          final origin = _shareOrigin(actionContext);
+                          Navigator.pop(dialogContext);
+                          _shareSetupImage(setupLink, origin);
+                        },
+                        icon: const Icon(Icons.qr_code_2_rounded),
+                        label: const Text('QR-Bild + Link teilen'),
+                      ),
+                    ),
+                    Builder(
+                      builder: (actionContext) => ElevatedButton.icon(
+                        onPressed: () {
+                          final origin = _shareOrigin(actionContext);
+                          Navigator.pop(dialogContext);
+                          _shareSetupPdf(setupLink, origin);
+                        },
+                        icon: const Icon(Icons.picture_as_pdf_rounded),
+                        label: const Text('PDF teilen / drucken'),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.pop(dialogContext),
+                      child: const Text('Schließen'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showGuidelineDialog() {
@@ -496,7 +889,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           children: [
             Icon(Icons.lightbulb_rounded, color: AppTheme.amber),
             SizedBox(width: 10),
-            Text('Noten-Ordner Guideline', style: TextStyle(fontWeight: FontWeight.bold)),
+            Text(
+              'Noten-Ordner Guideline',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
           ],
         ),
         content: const SingleChildScrollView(
@@ -506,7 +902,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               Text(
                 'Damit die App deine Stimme automatisch findet, empfehlen wir folgende Struktur auf der Nextcloud:',
-                style: TextStyle(fontSize: 13, color: AppTheme.darkTextSecondary),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: AppTheme.darkTextSecondary,
+                ),
               ),
               SizedBox(height: 14),
               Text(
@@ -524,7 +923,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 '│       │   └── 2. Trumpet.pdf\n'
                 '│       └── Trombone/ ...\n'
                 '└── 02_Ältere Noten/...',
-                style: TextStyle(fontFamily: 'monospace', fontSize: 11, color: AppTheme.primaryLight),
+                style: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 11,
+                  color: AppTheme.primaryLight,
+                ),
               ),
               SizedBox(height: 14),
               Text(
@@ -539,7 +942,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 '• Altsaxophon_1_Eb.pdf\n'
                 '• Posaune_1_C.pdf\n'
                 '• Horn_1-2_in_F.pdf (Kombistimme)',
-                style: TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: AppTheme.darkTextSecondary,
+                ),
               ),
             ],
           ),
@@ -549,7 +955,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primary,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
             ),
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Verstanden'),
@@ -576,7 +984,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.emerald,
-              content: Text('Notencloud ist mit Version v$_installedVersion auf dem neuesten Stand!'),
+              content: Text(
+                'Notencloud ist mit Version v$_installedVersion auf dem neuesten Stand!',
+              ),
             ),
           );
         }
@@ -622,7 +1032,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               backgroundColor: AppTheme.amber,
-              content: Text('APK heruntergeladen (${result.message}). Bitte Installation bestätigen.'),
+              content: Text(
+                'APK heruntergeladen (${result.message}). Bitte Installation bestätigen.',
+              ),
             ),
           );
         }
@@ -646,12 +1058,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final cachedSongs = widget.storageService.getCachedSongs();
-    final dynamicInstruments = VoiceMatcher.getAvailableInstruments(cachedSongs);
+    final dynamicInstruments = VoiceMatcher.getAvailableInstruments(
+      cachedSongs,
+    );
     final instrumentsList = [
       ...dynamicInstruments,
-      if (!dynamicInstruments.contains(_profile.instrument)) _profile.instrument,
+      if (!dynamicInstruments.contains(_profile.instrument))
+        _profile.instrument,
     ];
-    final cachedCats = cachedSongs.map((s) => s.category).where((c) => c.isNotEmpty).toSet().toList();
+    final cachedCats = cachedSongs
+        .map((s) => s.category)
+        .where((c) => c.isNotEmpty)
+        .toSet()
+        .toList();
     cachedCats.sort();
     final categoriesList = [
       'Aktuelle Noten',
@@ -673,12 +1092,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 borderRadius: BorderRadius.circular(12),
               ),
-              child: const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
+              child: const Icon(
+                Icons.tune_rounded,
+                color: Colors.white,
+                size: 20,
+              ),
             ),
             const SizedBox(width: 12),
             const Text(
               'Profil & Einstellungen',
-              style: TextStyle(fontWeight: FontWeight.bold, letterSpacing: -0.5),
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                letterSpacing: -0.5,
+              ),
             ),
           ],
         ),
@@ -715,7 +1141,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: AppTheme.emerald.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.person_rounded, color: AppTheme.emerald, size: 20),
+                      child: const Icon(
+                        Icons.person_rounded,
+                        color: AppTheme.emerald,
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     Column(
@@ -723,13 +1153,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         const Text(
                           'Dein Musiker-Profil',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         Text(
                           dynamicInstruments.isNotEmpty
                               ? '${dynamicInstruments.length} Register aus Cloud erkannt'
                               : 'Automatische Stimmen-Zuweisung',
-                          style: const TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.darkTextMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -744,7 +1180,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? _profile.instrument
                       : instrumentsList.firstOrNull ?? 'Trompete',
                   decoration: InputDecoration(
-                    labelText: 'Instrument (${instrumentsList.length} in Cloud)',
+                    labelText:
+                        'Instrument (${instrumentsList.length} in Cloud)',
                     prefixIcon: const Icon(Icons.music_note_rounded),
                   ),
                   items: instrumentsList.map((inst) {
@@ -780,18 +1217,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
                 Builder(
                   builder: (context) {
-                    final validVoices = MusicianProfile.getValidVoices(_profile.instrument);
-                    final effectiveVoice = validVoices.contains(_profile.voiceNumber)
+                    final validVoices = MusicianProfile.getValidVoices(
+                      _profile.instrument,
+                    );
+                    final effectiveVoice =
+                        validVoices.contains(_profile.voiceNumber)
                         ? _profile.voiceNumber
                         : validVoices.first;
-                    final validKeys = MusicianProfile.getValidKeys(_profile.instrument);
+                    final validKeys = MusicianProfile.getValidKeys(
+                      _profile.instrument,
+                    );
 
                     return Row(
                       children: [
                         // Voice number
                         Expanded(
                           child: DropdownButtonFormField<int>(
-                            key: ValueKey('voice_${_profile.instrument}_$effectiveVoice'),
+                            key: ValueKey(
+                              'voice_${_profile.instrument}_$effectiveVoice',
+                            ),
                             initialValue: effectiveVoice,
                             decoration: const InputDecoration(
                               labelText: 'Stimme',
@@ -799,13 +1243,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             items: validVoices.map((v) {
                               return DropdownMenuItem(
                                 value: v,
-                                child: Text(v == 0 ? 'Keine / Alle' : '$v. Stimme'),
+                                child: Text(
+                                  v == 0 ? 'Keine / Alle' : '$v. Stimme',
+                                ),
                               );
                             }).toList(),
                             onChanged: (val) {
                               if (val != null) {
                                 setState(() {
-                                  _profile = _profile.copyWith(voiceNumber: val);
+                                  _profile = _profile.copyWith(
+                                    voiceNumber: val,
+                                  );
                                 });
                                 _saveProfile();
                               }
@@ -818,20 +1266,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           const SizedBox(width: 12),
                           Expanded(
                             child: DropdownButtonFormField<String>(
-                              key: ValueKey('key_${_profile.instrument}_${_profile.keyOrClef}'),
-                              initialValue: validKeys.any((k) => k.key == _profile.keyOrClef)
+                              key: ValueKey(
+                                'key_${_profile.instrument}_${_profile.keyOrClef}',
+                              ),
+                              initialValue:
+                                  validKeys.any(
+                                    (k) => k.key == _profile.keyOrClef,
+                                  )
                                   ? _profile.keyOrClef
                                   : validKeys.first.key,
                               decoration: const InputDecoration(
                                 labelText: 'Stimmung',
                               ),
                               items: validKeys.map((k) {
-                                return DropdownMenuItem(value: k.key, child: Text(k.label));
+                                return DropdownMenuItem(
+                                  value: k.key,
+                                  child: Text(k.label),
+                                );
                               }).toList(),
                               onChanged: (val) {
                                 if (val != null) {
                                   setState(() {
-                                    _profile = _profile.copyWith(keyOrClef: val);
+                                    _profile = _profile.copyWith(
+                                      keyOrClef: val,
+                                    );
                                   });
                                   _saveProfile();
                                 }
@@ -850,23 +1308,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     initialValue: _profile.percussionInstrument.isEmpty
                         ? 'Alle'
                         : (_profile.percussionInstrument == 'Percussion'
-                            ? 'Schlagzeug'
-                            : _profile.percussionInstrument),
+                              ? 'Schlagzeug'
+                              : _profile.percussionInstrument),
                     decoration: const InputDecoration(
                       labelText: 'Schlagwerk-Instrument',
                       prefixIcon: Icon(Icons.album_rounded),
                       helperText: 'Standard-Instrument für Percussion (z.B. Schlagzeug, Pauken, Mallets)',
                     ),
                     items: const [
-                      DropdownMenuItem(value: 'Alle', child: Text('Alle / Flexibel')),
-                      DropdownMenuItem(value: 'Schlagzeug', child: Text('Schlagzeug (inkl. Drums & Percussion)')),
-                      DropdownMenuItem(value: 'Pauken', child: Text('Pauken (Timpani)')),
-                      DropdownMenuItem(value: 'Mallets', child: Text('Mallets (Glockenspiel, Xylo etc.)')),
+                      DropdownMenuItem(
+                        value: 'Alle',
+                        child: Text('Alle / Flexibel'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Schlagzeug',
+                        child: Text('Schlagzeug (inkl. Drums & Percussion)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Pauken',
+                        child: Text('Pauken (Timpani)'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'Mallets',
+                        child: Text('Mallets (Glockenspiel, Xylo etc.)'),
+                      ),
                     ],
                     onChanged: (val) {
                       if (val != null) {
                         setState(() {
-                          _profile = _profile.copyWith(percussionInstrument: val);
+                          _profile = _profile.copyWith(
+                            percussionInstrument: val,
+                          );
                         });
                         _saveProfile();
                       }
@@ -929,7 +1401,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: AppTheme.primary.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.cloud_rounded, color: AppTheme.primaryLight, size: 20),
+                      child: const Icon(
+                        Icons.cloud_rounded,
+                        color: AppTheme.primaryLight,
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     const Column(
@@ -937,11 +1413,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       children: [
                         Text(
                           'Nextcloud-Verbindung',
-                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
                         ),
                         Text(
                           'Synchronisation & Setlisten',
-                          style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.darkTextMuted,
+                          ),
                         ),
                       ],
                     ),
@@ -956,19 +1438,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     decoration: BoxDecoration(
                       color: AppTheme.emerald.withValues(alpha: 0.1),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.3)),
+                      border: Border.all(
+                        color: AppTheme.emerald.withValues(alpha: 0.3),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.check_circle_rounded, color: AppTheme.emerald, size: 20),
+                            const Icon(
+                              Icons.check_circle_rounded,
+                              color: AppTheme.emerald,
+                              size: 20,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
                                 'Verbunden als: ${_account.username}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.emerald),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 14,
+                                  color: AppTheme.emerald,
+                                ),
                               ),
                             ),
                           ],
@@ -976,7 +1468,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(height: 6),
                         Text(
                           'Server: ${_account.cleanServerUrl}',
-                          style: const TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.darkTextSecondary,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         Row(
@@ -986,12 +1481,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppTheme.primary,
                                   foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 10,
+                                  ),
                                 ),
-                                onPressed: _isTestingConnection ? null : _startBrowserLoginFlow,
-                                icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                                label: const Text('Im Browser neu anmelden', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                                onPressed: _isTestingConnection
+                                    ? null
+                                    : _startBrowserLoginFlow,
+                                icon: const Icon(
+                                  Icons.open_in_browser_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text(
+                                  'Im Browser neu anmelden',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 13,
+                                  ),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -1000,12 +1510,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 backgroundColor: AppTheme.darkSurface,
                                 shape: RoundedRectangleBorder(
                                   borderRadius: BorderRadius.circular(12),
-                                  side: const BorderSide(color: AppTheme.darkBorder),
+                                  side: const BorderSide(
+                                    color: AppTheme.darkBorder,
+                                  ),
                                 ),
                               ),
-                              icon: const Icon(Icons.share_rounded, size: 18, color: AppTheme.primaryLight),
-                              tooltip: 'Einrichtung für Kollegen teilen',
-                              onPressed: _shareConnectionInfo,
+                              icon: const Icon(
+                                Icons.qr_code_2_rounded,
+                                size: 18,
+                                color: AppTheme.primaryLight,
+                              ),
+                              tooltip: 'Vereins-QR-Code anzeigen oder als PDF teilen',
+                              onPressed: _showConnectionQr,
                             ),
                             const SizedBox(width: 4),
                             IconButton(
@@ -1016,7 +1532,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   side: const BorderSide(color: AppTheme.rose),
                                 ),
                               ),
-                              icon: const Icon(Icons.logout_rounded, size: 18, color: AppTheme.rose),
+                              icon: const Icon(
+                                Icons.logout_rounded,
+                                size: 18,
+                                color: AppTheme.rose,
+                              ),
                               tooltip: 'Nextcloud trennen / Abmelden',
                               onPressed: _logout,
                             ),
@@ -1038,14 +1558,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         end: Alignment.bottomRight,
                       ),
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: AppTheme.primaryLight.withValues(alpha: 0.35)),
+                      border: Border.all(
+                        color: AppTheme.primaryLight.withValues(alpha: 0.35),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.auto_awesome_rounded, color: AppTheme.primaryLight, size: 18),
+                            Icon(
+                              Icons.auto_awesome_rounded,
+                              color: AppTheme.primaryLight,
+                              size: 18,
+                            ),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -1062,7 +1588,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         const SizedBox(height: 6),
                         const Text(
                           'Öffnet deinen Browser für die Anmeldung. Einfach auf "Zugriff gewähren" tippen – kein Passwort-Abtippen nötig!',
-                          style: TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.darkTextSecondary,
+                          ),
                         ),
                         const SizedBox(height: 12),
                         TextField(
@@ -1082,27 +1611,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 style: ElevatedButton.styleFrom(
                                   backgroundColor: AppTheme.primary,
                                   foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                                  padding: const EdgeInsets.symmetric(vertical: 11),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 11,
+                                  ),
                                 ),
-                                onPressed: _isTestingConnection ? null : _startBrowserLoginFlow,
-                                icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                                label: const Text('Im Browser anmelden', style: TextStyle(fontWeight: FontWeight.bold)),
+                                onPressed: _isTestingConnection
+                                    ? null
+                                    : _startBrowserLoginFlow,
+                                icon: const Icon(
+                                  Icons.open_in_browser_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text(
+                                  'Im Browser anmelden',
+                                  style: TextStyle(fontWeight: FontWeight.bold),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
-                            IconButton(
-                              style: IconButton.styleFrom(
-                                backgroundColor: AppTheme.darkSurface,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                  side: const BorderSide(color: AppTheme.darkBorder),
-                                ),
-                              ),
-                              icon: const Icon(Icons.share_rounded, size: 18, color: AppTheme.primaryLight),
-                              tooltip: 'Einrichtung für Kollegen teilen',
-                              onPressed: _shareConnectionInfo,
-                            ),
                           ],
                         ),
                       ],
@@ -1127,8 +1656,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Row(
                       children: [
                         Icon(
-                          _isConnectionSuccess ? Icons.check_circle_rounded : Icons.error_rounded,
-                          color: _isConnectionSuccess ? AppTheme.emerald : AppTheme.rose,
+                          _isConnectionSuccess
+                              ? Icons.check_circle_rounded
+                              : Icons.error_rounded,
+                          color: _isConnectionSuccess
+                              ? AppTheme.emerald
+                              : AppTheme.rose,
                           size: 20,
                         ),
                         const SizedBox(width: 10),
@@ -1136,7 +1669,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           child: Text(
                             _connectionTestResult!,
                             style: TextStyle(
-                              color: _isConnectionSuccess ? AppTheme.emerald : AppTheme.rose,
+                              color: _isConnectionSuccess
+                                  ? AppTheme.emerald
+                                  : AppTheme.rose,
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
                             ),
@@ -1154,16 +1689,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   color: AppTheme.darkSurface.withValues(alpha: 0.5),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(16),
-                    side: BorderSide(color: AppTheme.darkBorder.withValues(alpha: 0.7)),
+                    side: BorderSide(
+                      color: AppTheme.darkBorder.withValues(alpha: 0.7),
+                    ),
                   ),
                   child: Theme(
-                    data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                    data: Theme.of(context)
+                        .copyWith(dividerColor: Colors.transparent),
                     child: ExpansionTile(
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-                      leading: const Icon(Icons.tune_rounded, size: 18, color: AppTheme.darkTextMuted),
+                      tilePadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 2,
+                      ),
+                      leading: const Icon(
+                        Icons.tune_rounded,
+                        size: 18,
+                        color: AppTheme.darkTextMuted,
+                      ),
                       title: const Text(
                         'Manuelle Zugangsdaten & WebDAV (Erweitert)',
-                        style: TextStyle(fontSize: 13, color: AppTheme.darkTextSecondary, fontWeight: FontWeight.w500),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: AppTheme.darkTextSecondary,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       children: [
@@ -1213,17 +1762,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             minimumSize: const Size.fromHeight(46),
                             backgroundColor: AppTheme.primary,
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
                           ),
-                          onPressed: _isTestingConnection ? null : _testConnection,
+                          onPressed: _isTestingConnection
+                              ? null
+                              : _testConnection,
                           icon: _isTestingConnection
                               ? const SizedBox(
                                   width: 18,
                                   height: 18,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
                                 )
-                              : const Icon(Icons.wifi_tethering_rounded, size: 18),
-                          label: const Text('Verbindung testen & speichern', style: TextStyle(fontWeight: FontWeight.bold)),
+                              : const Icon(
+                                  Icons.wifi_tethering_rounded,
+                                  size: 18,
+                                ),
+                          label: const Text(
+                            'Verbindung testen & speichern',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
                         ),
                       ],
                     ),
@@ -1257,19 +1819,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: AppTheme.amber.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.lightbulb_rounded, color: AppTheme.amber, size: 20),
+                      child: const Icon(
+                        Icons.lightbulb_rounded,
+                        color: AppTheme.amber,
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Noten-Ordner Guideline', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          Text('Empfohlene Benennung für Lieder & Stimmen', style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted)),
+                          Text(
+                            'Noten-Ordner Guideline',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Text(
+                            'Empfohlene Benennung für Lieder & Stimmen',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.darkTextMuted,
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                    Icon(Icons.arrow_forward_ios_rounded, size: 14, color: isDark ? AppTheme.darkTextMuted : Colors.grey.shade400),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                      color: isDark
+                          ? AppTheme.darkTextMuted
+                          : Colors.grey.shade400,
+                    ),
                   ],
                 ),
               ),
@@ -1285,7 +1869,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: InkWell(
               onTap: () {
                 final songs = widget.storageService.getCachedSongs();
-                final ncService = _account.isValidated ? NextcloudService(_account) : null;
+                final ncService = _account.isValidated
+                    ? NextcloudService(_account)
+                    : null;
                 Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -1313,19 +1899,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         color: AppTheme.rose.withValues(alpha: 0.12),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: const Icon(Icons.rule_folder_rounded, color: AppTheme.rose, size: 20),
+                      child: const Icon(
+                        Icons.rule_folder_rounded,
+                        color: AppTheme.rose,
+                        size: 20,
+                      ),
                     ),
                     const SizedBox(width: 12),
                     const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('Digitalisierungs-Check (Fehlende Noten)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                          Text('Erkennt fehlende Stimmen & Lücken • PDF-Export für Notenwart', style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted)),
+                          Text(
+                            'Digitalisierungs-Check (Fehlende Noten)',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          Text(
+                            'Erkennt fehlende Stimmen & Lücken • PDF-Export für Notenwart',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.darkTextMuted,
+                            ),
+                          ),
                         ],
                       ),
                     ),
-                    Icon(Icons.arrow_forward_ios_rounded, size: 14, color: isDark ? AppTheme.darkTextMuted : Colors.grey.shade400),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                      color: isDark
+                          ? AppTheme.darkTextMuted
+                          : Colors.grey.shade400,
+                    ),
                   ],
                 ),
               ),
@@ -1354,10 +1962,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Container(
                         padding: const EdgeInsets.all(8),
                         decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.15),
+                          color: const Color(0xFF0284C7)
+                              .withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(Icons.event_available_rounded, color: Color(0xFF0284C7), size: 20),
+                        child: const Icon(
+                          Icons.event_available_rounded,
+                          color: Color(0xFF0284C7),
+                          size: 20,
+                        ),
                       ),
                       const SizedBox(width: 12),
                       const Expanded(
@@ -1366,11 +1979,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           children: [
                             Text(
                               'Konzertmeister Vereinskalender',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                              style: TextStyle(
+                                fontWeight: FontWeight.bold,
+                                fontSize: 16,
+                              ),
                             ),
                             Text(
                               'Automatische Auftritts-Synchronisation für Setlisten',
-                              style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.darkTextMuted,
+                              ),
                             ),
                           ],
                         ),
@@ -1380,10 +1999,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(height: 16),
                   SwitchListTile.adaptive(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Auftritte in Setlisten anzeigen', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                    title: const Text(
+                      'Auftritte in Setlisten anzeigen',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14,
+                      ),
+                    ),
                     subtitle: const Text(
                       'Zeigt anstehende Auftritte oben in der Setlisten-Übersicht an, um direkt Setlisten zuzuweisen',
-                      style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.darkTextMuted,
+                      ),
                     ),
                     value: _isKmEnabled,
                     activeThumbColor: const Color(0xFF0284C7),
@@ -1406,7 +2034,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     : 'Noch nicht synchronisiert',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  color: isDark ? AppTheme.darkTextSecondary : AppTheme.lightTextSecondary,
+                                  color: isDark
+                                      ? AppTheme.darkTextSecondary
+                                      : AppTheme.lightTextSecondary,
                                 ),
                               ),
                             ],
@@ -1416,18 +2046,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           style: ElevatedButton.styleFrom(
                             backgroundColor: const Color(0xFF0284C7),
                             foregroundColor: Colors.white,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
                           ),
                           onPressed: _isKmSyncing ? null : _syncKonzertmeister,
                           icon: _isKmSyncing
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
                                 )
                               : const Icon(Icons.sync_rounded, size: 16),
-                          label: const Text('Jetzt aktualisieren', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          label: const Text(
+                            'Jetzt aktualisieren',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
                         ),
                       ],
                     ),
@@ -1436,14 +2080,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       color: AppTheme.darkSurface.withValues(alpha: 0.5),
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(14),
-                        side: BorderSide(color: AppTheme.darkBorder.withValues(alpha: 0.7)),
+                        side: BorderSide(
+                          color: AppTheme.darkBorder.withValues(alpha: 0.7),
+                        ),
                       ),
                       child: Theme(
-                        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                        data: Theme.of(context)
+                            .copyWith(dividerColor: Colors.transparent),
                         child: ExpansionTile(
-                          tilePadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 0),
-                          leading: const Icon(Icons.link_rounded, size: 18, color: AppTheme.darkTextMuted),
-                          title: const Text('Konzertmeister-URL (Erweitert)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+                          tilePadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 0,
+                          ),
+                          leading: const Icon(
+                            Icons.link_rounded,
+                            size: 18,
+                            color: AppTheme.darkTextMuted,
+                          ),
+                          title: const Text(
+                            'Konzertmeister-URL (Erweitert)',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
                           children: [
                             Padding(
                               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -1455,57 +2115,134 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     style: const TextStyle(fontSize: 12),
                                     decoration: const InputDecoration(
                                       labelText: 'Konzertmeister Widget URL',
-                                      hintText: 'https://rest.konzertmeister.app/...',
+                                      hintText:
+                                          'https://rest.konzertmeister.app/...',
                                     ),
                                     onChanged: (val) {
-                                      widget.storageService.setKonzertmeisterUrl(val.trim());
+                                      widget.storageService
+                                          .setKonzertmeisterUrl(val.trim());
                                     },
                                   ),
                                   const SizedBox(height: 8),
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       TextButton(
-                                        style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                                        style: TextButton.styleFrom(
+                                          padding: EdgeInsets.zero,
+                                          visualDensity: VisualDensity.compact,
+                                        ),
                                         onPressed: () {
-                                          _kmUrlController.text = KonzertmeisterService.defaultUrl;
-                                          widget.storageService.setKonzertmeisterUrl(KonzertmeisterService.defaultUrl);
+                                          _kmUrlController.text =
+                                              KonzertmeisterService.defaultUrl;
+                                          widget.storageService
+                                              .setKonzertmeisterUrl(
+                                                KonzertmeisterService
+                                                    .defaultUrl,
+                                              );
                                         },
-                                        child: const Text('Auf Standard zurücksetzen', style: TextStyle(fontSize: 12, color: Color(0xFF0284C7))),
+                                        child: const Text(
+                                          'Auf Standard zurücksetzen',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: Color(0xFF0284C7),
+                                          ),
+                                        ),
                                       ),
                                       ElevatedButton.icon(
                                         style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFF0284C7),
+                                          backgroundColor: const Color(
+                                            0xFF0284C7,
+                                          ),
                                           foregroundColor: Colors.white,
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 6,
+                                          ),
                                         ),
                                         onPressed: () async {
-                                          final messenger = ScaffoldMessenger.of(context);
-                                          final url = _kmUrlController.text.trim().isNotEmpty
+                                          final messenger =
+                                              ScaffoldMessenger.of(context);
+                                          final url =
+                                              _kmUrlController.text
+                                                  .trim()
+                                                  .isNotEmpty
                                               ? _kmUrlController.text.trim()
-                                              : KonzertmeisterService.defaultUrl;
-                                          final config = {
-                                            'version': 1,
-                                            'konzertmeister': {
-                                              'enabled': _isKmEnabled,
-                                              'widgetUrl': url,
-                                            },
-                                            'defaultCategory': _defaultCategory,
-                                          };
-                                          final ncService = NextcloudService(_account);
-                                          final ok = await ncService.uploadClubConfig(config);
-                                          if (ok) {
+                                              : KonzertmeisterService
+                                                    .defaultUrl;
+                                          final ncService = NextcloudService(
+                                            _account,
+                                          );
+                                          try {
+                                            final config =
+                                                Map<String, dynamic>.from(
+                                                  await ncService
+                                                          .fetchClubConfig() ??
+                                                      {},
+                                                );
+                                            config.putIfAbsent(
+                                              'version',
+                                              () => 1,
+                                            );
+                                            config.addAll({
+                                              'konzertmeister': {
+                                                'enabled': _isKmEnabled,
+                                                'widgetUrl': url,
+                                              },
+                                              'defaultCategory':
+                                                  _defaultCategory,
+                                            });
+                                            widget.storageService
+                                                .addMissingSetupConfigFields(
+                                                  config,
+                                                  fallbackClubName: kIsWeb
+                                                      ? AppConfig.clubName
+                                                      : null,
+                                                );
+                                            if (!await ncService
+                                                .uploadClubConfig(config)) {
+                                              throw StateError(
+                                                'Nextcloud hat die Vereinskonfiguration nicht gespeichert.',
+                                              );
+                                            }
                                             messenger.showSnackBar(
                                               const SnackBar(
-                                                backgroundColor: Color(0xFF0284C7),
-                                                content: Text('Konzertmeister-Einstellung in Nextcloud für alle Mitglieder gespeichert!'),
+                                                backgroundColor: Color(
+                                                  0xFF0284C7,
+                                                ),
+                                                content: Text(
+                                                  'Konzertmeister-Einstellung in Nextcloud für alle Mitglieder gespeichert!',
+                                                ),
+                                              ),
+                                            );
+                                          } catch (error) {
+                                            messenger.showSnackBar(
+                                              SnackBar(
+                                                backgroundColor: AppTheme.rose,
+                                                content: Text(
+                                                  'Vereinskonfiguration konnte nicht gespeichert werden: $error',
+                                                ),
                                               ),
                                             );
                                           }
                                         },
-                                        icon: const Icon(Icons.cloud_upload_rounded, size: 14),
-                                        label: const Text('Für Verein speichern', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                        icon: const Icon(
+                                          Icons.cloud_upload_rounded,
+                                          size: 14,
+                                        ),
+                                        label: const Text(
+                                          'Für Verein speichern',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
                                       ),
                                     ],
                                   ),
@@ -1525,176 +2262,255 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
           // App-Updates (nicht in der Web-App:
           // dort gibt es keine APK, die Seite aktualisiert sich selbst)
-          if (!kIsWeb) Material(
-            color: isDark ? AppTheme.darkCard : AppTheme.lightCard,
-            borderRadius: BorderRadius.circular(20),
-            clipBehavior: Clip.antiAlias,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primary.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: const Icon(Icons.system_update_rounded, color: AppTheme.primaryLight, size: 20),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'App-Updates & APK',
-                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                            ),
-                            Text(
-                              'Installierte Version: v$_installedVersion',
-                              style: const TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
-                            ),
-                          ],
-                        ),
-                      ),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primary,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onPressed: _isCheckingUpdate || _isDownloadingUpdate ? null : _checkForUpdate,
-                        icon: _isCheckingUpdate
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.refresh_rounded, size: 16),
-                        label: const Text('Prüfen', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                      ),
-                    ],
+          if (!kIsWeb)
+            Material(
+              color: isDark ? AppTheme.darkCard : AppTheme.lightCard,
+              borderRadius: BorderRadius.circular(20),
+              clipBehavior: Clip.antiAlias,
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: isDark ? AppTheme.darkBorder : AppTheme.lightBorder,
                   ),
-
-                  // If update is available or checked
-                  if (_updateInfo != null && _updateInfo!.hasUpdate) ...[
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: AppTheme.emerald.withValues(alpha: 0.1),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: AppTheme.emerald.withValues(alpha: 0.3)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: AppTheme.primary.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.system_update_rounded,
+                            color: AppTheme.primaryLight,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Icon(Icons.new_releases_rounded, color: AppTheme.emerald, size: 20),
-                              const SizedBox(width: 8),
+                              const Text(
+                                'App-Updates & APK',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 16,
+                                ),
+                              ),
                               Text(
-                                'Neue Version verfügbar: v${_updateInfo!.latestVersion}',
-                                style: const TextStyle(fontWeight: FontWeight.bold, color: AppTheme.emerald, fontSize: 14),
+                                'Installierte Version: v$_installedVersion',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.darkTextMuted,
+                                ),
                               ),
                             ],
                           ),
-                          if (_updateInfo!.releaseNotes.isNotEmpty) ...[
-                            const SizedBox(height: 8),
-                            Text(
-                              _updateInfo!.releaseNotes,
-                              maxLines: 4,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary),
+                        ),
+                        ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primary,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 8,
                             ),
-                          ],
-                          const SizedBox(height: 12),
-                          if (_isDownloadingUpdate) ...[
-                            ValueListenableBuilder<double?>(
-                              valueListenable: UpdateService.downloadProgress,
-                              builder: (context, value, _) {
-                                final progress = value ?? 0;
-                                return Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    LinearProgressIndicator(
-                                      value: progress > 0 ? progress : null,
-                                      backgroundColor: Colors.white10,
-                                      valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.emerald),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      progress > 0
-                                          ? 'Herunterladen: ${(progress * 100).round()}%'
-                                          : 'Starte Download...',
-                                      style: const TextStyle(fontSize: 11, color: AppTheme.emerald),
-                                    ),
-                                  ],
-                                );
-                              },
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            const SizedBox(height: 4),
-                            const Text(
-                              'Der Bildschirm bleibt an. Wird die App unterbrochen, geht der Download danach an derselben Stelle weiter.',
-                              style: TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                          ),
+                          onPressed: _isCheckingUpdate || _isDownloadingUpdate
+                              ? null
+                              : _checkForUpdate,
+                          icon: _isCheckingUpdate
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded, size: 16),
+                          label: const Text(
+                            'Prüfen',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
                             ),
-                          ] else ...[
+                          ),
+                        ),
+                      ],
+                    ),
+
+                    // If update is available or checked
+                    if (_updateInfo != null && _updateInfo!.hasUpdate) ...[
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: AppTheme.emerald.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: AppTheme.emerald.withValues(alpha: 0.3),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                             Row(
                               children: [
-                                Expanded(
-                                  child: ElevatedButton.icon(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: AppTheme.emerald,
-                                      foregroundColor: Colors.white,
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                                    ),
-                                    onPressed: () => _downloadAndInstall(_updateInfo!.apkDownloadUrl),
-                                    icon: const Icon(Icons.download_rounded, size: 16),
-                                    label: const Text('APK direkt aktualisieren', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                                  ),
+                                const Icon(
+                                  Icons.new_releases_rounded,
+                                  color: AppTheme.emerald,
+                                  size: 20,
                                 ),
                                 const SizedBox(width: 8),
-                                OutlinedButton(
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: AppTheme.primaryLight,
-                                    side: const BorderSide(color: AppTheme.primaryLight),
-                                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                                Text(
+                                  'Neue Version verfügbar: v${_updateInfo!.latestVersion}',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    color: AppTheme.emerald,
+                                    fontSize: 14,
                                   ),
-                                  onPressed: () {
-                                    launchUrl(Uri.parse('https://github.com/Mindstorms123/notencloud/releases/latest'), mode: LaunchMode.externalApplication);
-                                  },
-                                  child: const Text('GitHub', style: TextStyle(fontSize: 12)),
                                 ),
                               ],
                             ),
+                            if (_updateInfo!.releaseNotes.isNotEmpty) ...[
+                              const SizedBox(height: 8),
+                              Text(
+                                _updateInfo!.releaseNotes,
+                                maxLines: 4,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: AppTheme.darkTextSecondary,
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            if (_isDownloadingUpdate) ...[
+                              ValueListenableBuilder<double?>(
+                                valueListenable: UpdateService.downloadProgress,
+                                builder: (context, value, _) {
+                                  final progress = value ?? 0;
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      LinearProgressIndicator(
+                                        value: progress > 0 ? progress : null,
+                                        backgroundColor: Colors.white10,
+                                        valueColor:
+                                            const AlwaysStoppedAnimation<Color>(
+                                              AppTheme.emerald,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        progress > 0
+                                            ? 'Herunterladen: ${(progress * 100).round()}%'
+                                            : 'Starte Download...',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.emerald,
+                                        ),
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
+                              const SizedBox(height: 4),
+                              const Text(
+                                'Der Bildschirm bleibt an. Wird die App unterbrochen, geht der Download danach an derselben Stelle weiter.',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.darkTextMuted,
+                                ),
+                              ),
+                            ] else ...[
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: ElevatedButton.icon(
+                                      style: ElevatedButton.styleFrom(
+                                        backgroundColor: AppTheme.emerald,
+                                        foregroundColor: Colors.white,
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                        ),
+                                      ),
+                                      onPressed: () => _downloadAndInstall(
+                                        _updateInfo!.apkDownloadUrl,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.download_rounded,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'APK direkt aktualisieren',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppTheme.primaryLight,
+                                      side: const BorderSide(
+                                        color: AppTheme.primaryLight,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      launchUrl(
+                                        Uri.parse(
+                                          'https://github.com/Mindstorms123/notencloud/releases/latest',
+                                        ),
+                                        mode: LaunchMode.externalApplication,
+                                      );
+                                    },
+                                    child: const Text(
+                                      'GitHub',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
 
-                  if (_updateError != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _updateError!,
-                      style: const TextStyle(color: AppTheme.rose, fontSize: 12),
-                    ),
+                    if (_updateError != null) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        _updateError!,
+                        style: const TextStyle(
+                          color: AppTheme.rose,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
                   ],
-
-                ],
+                ),
               ),
             ),
-          ),
           if (kIsWeb) ...[
             // Web-App: zeigt, welche Fassung läuft, und lädt die neueste nach.
             // In der installierten Web-App gibt es sonst keinen Neuladen-Knopf.
@@ -1703,10 +2519,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 children: [
                   const Text(
                     'Web-Fassung ${NextcloudService.webBuild}',
-                    style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: AppTheme.darkTextMuted,
+                    ),
                   ),
                   TextButton.icon(
-                    onPressed: () => launchUrl(Uri.base, webOnlyWindowName: '_self'),
+                    onPressed: () =>
+                        launchUrl(Uri.base, webOnlyWindowName: '_self'),
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                     label: const Text('Neueste Fassung laden'),
                   ),
@@ -1742,7 +2562,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   color: AppTheme.emerald.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.settings_remote_rounded, color: AppTheme.emerald, size: 22),
+                child: const Icon(
+                  Icons.settings_remote_rounded,
+                  color: AppTheme.emerald,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 12),
               const Expanded(
@@ -1751,11 +2575,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   children: [
                     Text(
                       'Bluetooth Fußpedal (Page Turner)',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     Text(
                       'Kabelloses Umblättern für PageFlip, AirTurn, Donner u.v.m.',
-                      style: TextStyle(fontSize: 12, color: AppTheme.darkTextMuted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: AppTheme.darkTextMuted,
+                      ),
                     ),
                   ],
                 ),
@@ -1792,7 +2622,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   const SizedBox(
                     width: 14,
                     height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: AppTheme.primaryLight),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppTheme.primaryLight,
+                    ),
                   )
                 else
                   InkWell(
@@ -1802,9 +2635,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                       child: Row(
                         children: [
-                          Icon(Icons.refresh_rounded, size: 14, color: AppTheme.primaryLight),
+                          Icon(
+                            Icons.refresh_rounded,
+                            size: 14,
+                            color: AppTheme.primaryLight,
+                          ),
                           SizedBox(width: 4),
-                          Text('Aktualisieren', style: TextStyle(fontSize: 12, color: AppTheme.primaryLight)),
+                          Text(
+                            'Aktualisieren',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.primaryLight,
+                            ),
+                          ),
                         ],
                       ),
                     ),
@@ -1823,7 +2666,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     label: const Text('Alle Pedale (Standard)'),
                     onSelected: (sel) {
                       if (sel) {
-                        _updatePedalSettings(_pedalSettings.copyWith(clearSelectedDevice: true));
+                        _updatePedalSettings(
+                          _pedalSettings.copyWith(clearSelectedDevice: true),
+                        );
                       }
                     },
                   ),
@@ -1831,14 +2676,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     final isSel = _pedalSettings.selectedDeviceName == dev.name;
                     return ChoiceChip(
                       selected: isSel,
-                      avatar: const Icon(Icons.bluetooth_connected_rounded, size: 16),
+                      avatar: const Icon(
+                        Icons.bluetooth_connected_rounded,
+                        size: 16,
+                      ),
                       label: Text(dev.name),
                       selectedColor: AppTheme.emerald.withValues(alpha: 0.25),
                       onSelected: (sel) {
                         _updatePedalSettings(
                           sel
-                              ? _pedalSettings.copyWith(selectedDeviceName: dev.name)
-                              : _pedalSettings.copyWith(clearSelectedDevice: true),
+                              ? _pedalSettings.copyWith(
+                                  selectedDeviceName: dev.name,
+                                )
+                              : _pedalSettings.copyWith(
+                                  clearSelectedDevice: true,
+                                ),
                         );
                       },
                     );
@@ -1856,14 +2708,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 child: const Row(
                   children: [
-                    Icon(Icons.bluetooth_searching_rounded, color: AppTheme.darkTextMuted, size: 20),
+                    Icon(
+                      Icons.bluetooth_searching_rounded,
+                      color: AppTheme.darkTextMuted,
+                      size: 20,
+                    ),
                     SizedBox(width: 10),
                     Expanded(
                       child: Text(
                         kIsWeb
                             ? 'Kopple dein Fußpedal in den Bluetooth-Einstellungen deines Geräts (iPad: Einstellungen › Bluetooth). Die Web-App kann gekoppelte Geräte nicht anzeigen, reagiert aber auf die Tasten des Pedals.'
                             : 'Kein externes Pedal erkannt. Kopple dein Fußpedal über die Bluetooth-Einstellungen deines Geräts.',
-                        style: TextStyle(fontSize: 12, color: AppTheme.darkTextSecondary),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: AppTheme.darkTextSecondary,
+                        ),
                       ),
                     ),
                   ],
@@ -1874,16 +2733,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
             // Button to open system Bluetooth settings (nicht in der Web-App:
             // Ein Browser kann die Systemeinstellungen nicht öffnen)
-            if (!kIsWeb) OutlinedButton.icon(
-              style: OutlinedButton.styleFrom(
-                foregroundColor: AppTheme.primaryLight,
-                side: BorderSide(color: AppTheme.primaryLight.withValues(alpha: 0.4)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+            if (!kIsWeb)
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.primaryLight,
+                  side: BorderSide(
+                    color: AppTheme.primaryLight.withValues(alpha: 0.4),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.bluetooth_rounded, size: 18),
+                label: const Text('Bluetooth-Einstellungen des Geräts öffnen'),
+                onPressed: () => PedalService.openBluetoothSettings(),
               ),
-              icon: const Icon(Icons.bluetooth_rounded, size: 18),
-              label: const Text('Bluetooth-Einstellungen des Geräts öffnen'),
-              onPressed: () => PedalService.openBluetoothSettings(),
-            ),
 
             const SizedBox(height: 20),
 
@@ -1913,15 +2777,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   items: const [
                     DropdownMenuItem(
                       value: PedalMode.universal,
-                      child: Text('Universal (Empfohlen: PageDown/Up, Pfeile, Leertaste)'),
+                      child: Text(
+                        'Universal (Empfohlen: PageDown/Up, Pfeile, Leertaste)',
+                      ),
                     ),
                     DropdownMenuItem(
                       value: PedalMode.pageUpDown,
-                      child: Text('Bild ab / auf (PageDown / PageUp) - z.B. PageFlip Mode 1'),
+                      child: Text(
+                        'Bild ab / auf (PageDown / PageUp) - z.B. PageFlip Mode 1',
+                      ),
                     ),
                     DropdownMenuItem(
                       value: PedalMode.arrowKeys,
-                      child: Text('Pfeiltasten (Pfeil runter/hoch, rechts/links)'),
+                      child: Text(
+                        'Pfeiltasten (Pfeil runter/hoch, rechts/links)',
+                      ),
                     ),
                     DropdownMenuItem(
                       value: PedalMode.spaceEnter,
@@ -1929,7 +2799,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ),
                     DropdownMenuItem(
                       value: PedalMode.custom,
-                      child: Text('Benutzerdefiniert (Taste individuell anlernen)'),
+                      child: Text(
+                        'Benutzerdefiniert (Taste individuell anlernen)',
+                      ),
                     ),
                   ],
                   onChanged: (mode) {
@@ -1949,8 +2821,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Expanded(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        backgroundColor: _isLearningCustomNext ? AppTheme.emerald.withValues(alpha: 0.2) : null,
-                        side: BorderSide(color: _isLearningCustomNext ? AppTheme.emerald : AppTheme.darkBorder),
+                        backgroundColor: _isLearningCustomNext
+                            ? AppTheme.emerald.withValues(alpha: 0.2)
+                            : null,
+                        side: BorderSide(
+                          color: _isLearningCustomNext
+                              ? AppTheme.emerald
+                              : AppTheme.darkBorder,
+                        ),
                       ),
                       onPressed: () {
                         setState(() {
@@ -1972,8 +2850,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   Expanded(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(
-                        backgroundColor: _isLearningCustomPrev ? AppTheme.primary.withValues(alpha: 0.2) : null,
-                        side: BorderSide(color: _isLearningCustomPrev ? AppTheme.primary : AppTheme.darkBorder),
+                        backgroundColor: _isLearningCustomPrev
+                            ? AppTheme.primary.withValues(alpha: 0.2)
+                            : null,
+                        side: BorderSide(
+                          color: _isLearningCustomPrev
+                              ? AppTheme.primary
+                              : AppTheme.darkBorder,
+                        ),
                       ),
                       onPressed: () {
                         setState(() {
@@ -2016,12 +2900,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Text(
                         'Am Ende des Stücks zum nächsten Stück weiterblättern',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       SizedBox(height: 2),
                       Text(
                         'Bei der letzten Seite eines Lieds öffnet der nächste Tritt sofort das nächste Stück der Setliste',
-                        style: TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.darkTextMuted,
+                        ),
                       ),
                     ],
                   ),
@@ -2030,7 +2920,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: _pedalSettings.setlistAutoAdvance,
                   activeThumbColor: AppTheme.emerald,
                   onChanged: (val) {
-                    _updatePedalSettings(_pedalSettings.copyWith(setlistAutoAdvance: val));
+                    _updatePedalSettings(
+                      _pedalSettings.copyWith(setlistAutoAdvance: val),
+                    );
                   },
                 ),
               ],
@@ -2044,12 +2936,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     children: [
                       Text(
                         'Am Anfang des Stücks zum vorherigen Stück zurückblättern',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       SizedBox(height: 2),
                       Text(
                         'Auf Seite 1 springt ein Rückwärts-Tritt zum vorherigen Stück der Setliste',
-                        style: TextStyle(fontSize: 11, color: AppTheme.darkTextMuted),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: AppTheme.darkTextMuted,
+                        ),
                       ),
                     ],
                   ),
@@ -2058,7 +2956,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   value: _pedalSettings.setlistAutoRewind,
                   activeThumbColor: AppTheme.emerald,
                   onChanged: (val) {
-                    _updatePedalSettings(_pedalSettings.copyWith(setlistAutoRewind: val));
+                    _updatePedalSettings(
+                      _pedalSettings.copyWith(setlistAutoRewind: val),
+                    );
                   },
                 ),
               ],
@@ -2072,20 +2972,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: _pedalTesterFeedback != null
-                    ? (_pedalTesterColor ?? AppTheme.emerald).withValues(alpha: 0.15)
+                    ? (_pedalTesterColor ?? AppTheme.emerald).withValues(
+                        alpha: 0.15,
+                      )
                     : Colors.white.withValues(alpha: 0.03),
                 borderRadius: BorderRadius.circular(14),
                 border: Border.all(
                   color: _pedalTesterFeedback != null
-                      ? (_pedalTesterColor ?? AppTheme.emerald).withValues(alpha: 0.6)
+                      ? (_pedalTesterColor ?? AppTheme.emerald).withValues(
+                          alpha: 0.6,
+                        )
                       : AppTheme.darkBorder,
                 ),
               ),
               child: Row(
                 children: [
                   Icon(
-                    _pedalTesterFeedback != null ? Icons.check_circle_rounded : Icons.touch_app_rounded,
-                    color: _pedalTesterFeedback != null ? _pedalTesterColor : AppTheme.darkTextMuted,
+                    _pedalTesterFeedback != null
+                        ? Icons.check_circle_rounded
+                        : Icons.touch_app_rounded,
+                    color: _pedalTesterFeedback != null
+                        ? _pedalTesterColor
+                        : AppTheme.darkTextMuted,
                     size: 20,
                   ),
                   const SizedBox(width: 10),
@@ -2094,8 +3002,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       _pedalTesterFeedback ?? 'Live-Test: Trete jetzt auf dein Pedal, um die Reaktion zu prüfen...',
                       style: TextStyle(
                         fontSize: 12,
-                        fontWeight: _pedalTesterFeedback != null ? FontWeight.bold : FontWeight.normal,
-                        color: _pedalTesterFeedback != null ? Colors.white : AppTheme.darkTextMuted,
+                        fontWeight: _pedalTesterFeedback != null
+                            ? FontWeight.bold
+                            : FontWeight.normal,
+                        color: _pedalTesterFeedback != null
+                            ? Colors.white
+                            : AppTheme.darkTextMuted,
                       ),
                     ),
                   ),

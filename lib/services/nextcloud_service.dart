@@ -1,8 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:xml/xml.dart' as xml;
+
 import '../models/nextcloud_account.dart';
 import '../models/song.dart';
 import '../models/setlist.dart';
@@ -15,7 +17,7 @@ class NextcloudService {
   final http.Client _client;
 
   NextcloudService(this.account, [http.Client? client])
-      : _client = client ?? http.Client();
+    : _client = client ?? http.Client();
 
   Map<String, String> get _headers {
     final bytes = utf8.encode('${account.username}:${account.password}');
@@ -35,7 +37,10 @@ class NextcloudService {
   static String get proxyUrl => AppConfig.proxyUrl;
 
   /// Kennung des Web-Builds (Commit), beim Bauen gesetzt: `--dart-define=NOTENCLOUD_BUILD=…`
-  static const String webBuild = String.fromEnvironment('NOTENCLOUD_BUILD', defaultValue: 'lokal');
+  static const String webBuild = String.fromEnvironment(
+    'NOTENCLOUD_BUILD',
+    defaultValue: 'lokal',
+  );
 
   /// Resolves the URL for WebDAV requests.
   /// When running in browser (Web PWA), routes requests through the CORS proxy
@@ -51,8 +56,12 @@ class NextcloudService {
   /// Test connection to Nextcloud server and verify credentials
   Future<bool> testConnection() async {
     try {
-      final statusUrl = resolveUrl(Uri.parse('${account.cleanServerUrl}/status.php'));
-      final statusRes = await _client.get(statusUrl).timeout(const Duration(seconds: 10));
+      final statusUrl = resolveUrl(
+        Uri.parse('${account.cleanServerUrl}/status.php'),
+      );
+      final statusRes = await _client
+          .get(statusUrl)
+          .timeout(const Duration(seconds: 10));
 
       if (statusRes.statusCode != 200) {
         return false;
@@ -60,11 +69,13 @@ class NextcloudService {
 
       // Check WebDAV credentials
       final davUrl = resolveUrl(Uri.parse(account.webDavBaseUrl));
-      final davRes = await _client.send(
-        http.Request('PROPFIND', davUrl)
-          ..headers.addAll(_headers)
-          ..headers['Depth'] = '0',
-      ).timeout(const Duration(seconds: 10));
+      final davRes = await _client
+          .send(
+            http.Request('PROPFIND', davUrl)
+              ..headers.addAll(_headers)
+              ..headers['Depth'] = '0',
+          )
+          .timeout(const Duration(seconds: 10));
 
       return davRes.statusCode == 207 || davRes.statusCode == 200;
     } catch (e) {
@@ -74,19 +85,20 @@ class NextcloudService {
 
   /// Initialize Nextcloud Login Flow v2.
   /// Generates the browser login URL and poll credentials.
-  static Future<({String loginUrl, String pollEndpoint, String pollToken})?> initLoginFlow(String serverUrl) async {
+  static Future<({String loginUrl, String pollEndpoint, String pollToken})?>
+  initLoginFlow(String serverUrl) async {
     try {
       var cleanServer = serverUrl.trim();
-      if (!cleanServer.startsWith('http://') && !cleanServer.startsWith('https://')) {
+      if (!cleanServer.startsWith('http://') &&
+          !cleanServer.startsWith('https://')) {
         cleanServer = 'https://$cleanServer';
       }
       cleanServer = cleanServer.replaceAll(RegExp(r'/+$'), '');
 
       final url = resolveUrl(Uri.parse('$cleanServer/index.php/login/v2'));
-      final response = await http.post(
-        url,
-        headers: {'User-Agent': 'Notencloud/1.0'},
-      ).timeout(const Duration(seconds: 10));
+      final response = await http
+          .post(url, headers: {'User-Agent': 'Notencloud/1.0'})
+          .timeout(const Duration(seconds: 10));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -109,20 +121,20 @@ class NextcloudService {
 
   /// Poll the login flow endpoint once.
   /// Returns credentials when approved by user in browser, or null if pending.
-  static Future<({String server, String loginName, String appPassword})?> pollLoginFlow(
-    String pollEndpoint,
-    String pollToken,
-  ) async {
+  static Future<({String server, String loginName, String appPassword})?>
+  pollLoginFlow(String pollEndpoint, String pollToken) async {
     try {
       final url = resolveUrl(Uri.parse(pollEndpoint));
-      final response = await http.post(
-        url,
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': 'Notencloud/1.0',
-        },
-        body: {'token': pollToken},
-      ).timeout(const Duration(seconds: 5));
+      final response = await http
+          .post(
+            url,
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded',
+              'User-Agent': 'Notencloud/1.0',
+            },
+            body: {'token': pollToken},
+          )
+          .timeout(const Duration(seconds: 5));
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body) as Map<String, dynamic>;
@@ -130,7 +142,11 @@ class NextcloudService {
         final loginName = data['loginName'] as String? ?? '';
         final appPassword = data['appPassword'] as String? ?? '';
         if (loginName.isNotEmpty && appPassword.isNotEmpty) {
-          return (server: server, loginName: loginName, appPassword: appPassword);
+          return (
+            server: server,
+            loginName: loginName,
+            appPassword: appPassword,
+          );
         }
       }
     } catch (_) {}
@@ -179,11 +195,13 @@ class NextcloudService {
       // Skip the folder itself (check both raw and decoded paths)
       if (normalizedHref == decodedRequestPath ||
           normalizedHref == requestPath ||
-          normalizedHref.replaceAll(RegExp(r'/+$'), '') == decodedRequestPath.replaceAll(RegExp(r'/+$'), '')) {
+          normalizedHref.replaceAll(RegExp(r'/+$'), '') ==
+              decodedRequestPath.replaceAll(RegExp(r'/+$'), '')) {
         continue;
       }
 
-      final isCollection = res.findAllElements('d:collection').isNotEmpty ||
+      final isCollection =
+          res.findAllElements('d:collection').isNotEmpty ||
           res.findAllElements('D:collection').isNotEmpty;
 
       final segments = href.split('/').where((s) => s.isNotEmpty).toList();
@@ -205,21 +223,25 @@ class NextcloudService {
         etag = etagEl.innerText.replaceAll('"', '').trim();
       }
 
-      items.add(_DavItem(
-        href: href,
-        name: name,
-        isCollection: isCollection,
-        size: size,
-        etag: etag,
-      ));
+      items.add(
+        _DavItem(
+          href: href,
+          name: name,
+          isCollection: isCollection,
+          size: size,
+          etag: etag,
+        ),
+      );
     }
 
     return items;
   }
 
   /// Ordner wie "00_Noten Upload", in denen Noten vor dem Einsortieren liegen.
-  static bool isUploadFolder(String folderName) =>
-      RegExp(r'(^|[^a-z])upload([^a-z]|$)', caseSensitive: false).hasMatch(folderName);
+  static bool isUploadFolder(String folderName) => RegExp(
+    r'(^|[^a-z])upload([^a-z]|$)',
+    caseSensitive: false,
+  ).hasMatch(folderName);
 
   /// Scan the root sheet music folder with fast incremental delta-sync.
   /// If [existingCachedSongs] are provided, any song whose ETag has not changed
@@ -234,9 +256,16 @@ class NextcloudService {
 
     // Sanitize cached songs to eliminate any phantom category-as-song entries
     final sanitizedCached = (existingCachedSongs ?? []).where((s) {
-      if (s.id == '01_Aktuelle Noten_01_Aktuelle Noten' || s.id == '02_Ältere Noten_02_Ältere Noten') return false;
-      if (s.folderName == '01_Aktuelle Noten' || s.folderName == '02_Ältere Noten') return false;
-      if ((s.title.toLowerCase() == 'aktuelle noten' || s.title.toLowerCase() == 'ältere noten') && s.parts.length > 50) return false;
+      if (s.id == '01_Aktuelle Noten_01_Aktuelle Noten' ||
+          s.id == '02_Ältere Noten_02_Ältere Noten')
+        return false;
+      if (s.folderName == '01_Aktuelle Noten' ||
+          s.folderName == '02_Ältere Noten')
+        return false;
+      if ((s.title.toLowerCase() == 'aktuelle noten' ||
+              s.title.toLowerCase() == 'ältere noten') &&
+          s.parts.length > 50)
+        return false;
       return true;
     }).toList();
 
@@ -249,8 +278,17 @@ class NextcloudService {
     };
 
     // Collect song folders that are either new or have changed ETags
-    final List<({String songId, String title, String folderName, String href, String category, String etag})>
-        songDirsToScan = [];
+    final List<
+      ({
+        String songId,
+        String title,
+        String folderName,
+        String href,
+        String category,
+        String etag,
+      })
+    >
+    songDirsToScan = [];
 
     for (final item in rootItems) {
       if (item.name.startsWith('.') || item.name == '_Setlisten') continue;
@@ -263,7 +301,9 @@ class NextcloudService {
 
         final subDirs = subItems.where((i) => i.isCollection).toList();
         final pdfs = subItems
-            .where((i) => !i.isCollection && i.name.toLowerCase().endsWith('.pdf'))
+            .where(
+              (i) => !i.isCollection && i.name.toLowerCase().endsWith('.pdf'),
+            )
             .toList();
 
         // Category folder containing songs
@@ -271,13 +311,16 @@ class NextcloudService {
           if (songDir.name.startsWith('.')) continue;
           // Guard: Never treat the category folder itself as a song!
           if (songDir.name == item.name || songDir.href == item.href) continue;
-          if (Song.cleanTitleFromFolder(songDir.name).toLowerCase() == categoryName.toLowerCase()) continue;
+          if (Song.cleanTitleFromFolder(songDir.name).toLowerCase() ==
+              categoryName.toLowerCase())
+            continue;
           final songId = '${item.name}_${songDir.name}';
           final songTitle = Song.cleanTitleFromFolder(songDir.name);
 
           // Fast Delta Cache check:
           final cached = cachedMap[songId] ?? cachedByFolderMap[songDir.name];
-          final isCacheValid = cached != null &&
+          final isCacheValid =
+              cached != null &&
               cached.parts.isNotEmpty &&
               cached.etag.isNotEmpty &&
               songDir.etag.isNotEmpty &&
@@ -287,12 +330,19 @@ class NextcloudService {
             // Unchanged: reuse parsed parts instantly without any network call,
             // but ensure part metadata matches latest VoiceMatcher rules.
             final refreshedParts = cached.parts.map((p) {
-              final reparsed = VoiceMatcher.parsePartFileName(p.fileName, songId, p.remotePath);
+              final reparsed = VoiceMatcher.parsePartFileName(
+                p.fileName,
+                songId,
+                p.remotePath,
+              );
               var inst = reparsed.detectedInstrument.trim();
-              if (inst == 'Schlagzeug' || inst == 'Pauken' || inst == 'Glockenspiel') {
+              if (inst == 'Schlagzeug' ||
+                  inst == 'Pauken' ||
+                  inst == 'Glockenspiel') {
                 inst = 'Percussion';
               }
-              final validInst = (VoiceMatcher.knownRealInstruments.contains(inst) ||
+              final validInst =
+                  (VoiceMatcher.knownRealInstruments.contains(inst) ||
                       inst == 'Partitur' ||
                       inst == 'Direktion' ||
                       inst == 'Zusatzstimme' ||
@@ -308,15 +358,17 @@ class NextcloudService {
               );
             }).toList();
 
-            songs.add(cached.copyWith(
-              id: songId,
-              title: songTitle,
-              category: categoryName,
-              remoteFolderPath: songDir.href,
-              etag: songDir.etag,
-              lastSynced: DateTime.now(),
-              parts: refreshedParts,
-            ));
+            songs.add(
+              cached.copyWith(
+                id: songId,
+                title: songTitle,
+                category: categoryName,
+                remoteFolderPath: songDir.href,
+                etag: songDir.etag,
+                lastSynced: DateTime.now(),
+                parts: refreshedParts,
+              ),
+            );
           } else {
             // New or modified: queue for deep scan
             songDirsToScan.add((
@@ -336,34 +388,48 @@ class NextcloudService {
             final songId = item.name;
             final songTitle = categoryName;
             final parts = pdfs
-                .map((p) => VoiceMatcher.parsePartFileName(p.name, songId, p.href))
+                .map(
+                  (p) => VoiceMatcher.parsePartFileName(p.name, songId, p.href),
+                )
                 .toList();
-            songs.add(Song(
-              id: songId,
-              title: songTitle,
-              folderName: item.name,
-              remoteFolderPath: item.href,
-              category: categoryName,
-              parts: parts,
-              lastSynced: DateTime.now(),
-              etag: item.etag,
-            ));
+            songs.add(
+              Song(
+                id: songId,
+                title: songTitle,
+                folderName: item.name,
+                remoteFolderPath: item.href,
+                category: categoryName,
+                parts: parts,
+                lastSynced: DateTime.now(),
+                etag: item.etag,
+              ),
+            );
           } else {
             for (final pdf in pdfs) {
               final songId = pdf.name;
               final songTitle = Song.cleanTitleFromFolder(
-                  pdf.name.replaceAll(RegExp(r'\.pdf$', caseSensitive: false), ''));
-              final part = VoiceMatcher.parsePartFileName(pdf.name, songId, pdf.href);
-              songs.add(Song(
-                id: songId,
-                title: songTitle,
-                folderName: item.name,
-                remoteFolderPath: pdf.href,
-                category: categoryName,
-                parts: [part],
-                lastSynced: DateTime.now(),
-                etag: pdf.etag,
-              ));
+                pdf.name.replaceAll(
+                  RegExp(r'\.pdf$', caseSensitive: false),
+                  '',
+                ),
+              );
+              final part = VoiceMatcher.parsePartFileName(
+                pdf.name,
+                songId,
+                pdf.href,
+              );
+              songs.add(
+                Song(
+                  id: songId,
+                  title: songTitle,
+                  folderName: item.name,
+                  remoteFolderPath: pdf.href,
+                  category: categoryName,
+                  parts: [part],
+                  lastSynced: DateTime.now(),
+                  etag: pdf.etag,
+                ),
+              );
             }
           }
         }
@@ -377,7 +443,9 @@ class NextcloudService {
       const batchSize = 8;
 
       for (int i = 0; i < songDirsToScan.length; i += batchSize) {
-        final end = (i + batchSize < songDirsToScan.length) ? i + batchSize : songDirsToScan.length;
+        final end = (i + batchSize < songDirsToScan.length)
+            ? i + batchSize
+            : songDirsToScan.length;
         final batch = songDirsToScan.sublist(i, end);
 
         final batchResults = await Future.wait(
@@ -409,8 +477,13 @@ class NextcloudService {
   }
 
   /// Scans all parts in a song folder using Depth: infinity for maximum speed
-  Future<List<PartFile>> _scanSongFolder(String songFolderHref, String songId) async {
-    final url = resolveUrl(Uri.parse('${account.cleanServerUrl}$songFolderHref'));
+  Future<List<PartFile>> _scanSongFolder(
+    String songFolderHref,
+    String songId,
+  ) async {
+    final url = resolveUrl(
+      Uri.parse('${account.cleanServerUrl}$songFolderHref'),
+    );
     final request = http.Request('PROPFIND', url)
       ..headers.addAll(_headers)
       ..headers['Depth'] = 'infinity';
@@ -434,7 +507,9 @@ class NextcloudService {
         ? document.findAllElements('d:response')
         : document.findAllElements('D:response');
 
-    final cleanSongHref = songFolderHref.endsWith('/') ? songFolderHref : '$songFolderHref/';
+    final cleanSongHref = songFolderHref.endsWith('/')
+        ? songFolderHref
+        : '$songFolderHref/';
 
     for (final res in responses) {
       final hrefEl = res.findElements('d:href').isNotEmpty
@@ -480,9 +555,13 @@ class NextcloudService {
 
   /// Download a PDF part file as raw bytes (Uint8List).
   /// Works across all platforms including Web (WASM/CanvasKit) without dart:io File dependency.
-  Future<Uint8List> downloadPartBytes(PartFile part,
-      {Function(double progress)? onProgress}) async {
-    final url = resolveUrl(Uri.parse('${account.cleanServerUrl}${part.remotePath}'));
+  Future<Uint8List> downloadPartBytes(
+    PartFile part, {
+    Function(double progress)? onProgress,
+  }) async {
+    final url = resolveUrl(
+      Uri.parse('${account.cleanServerUrl}${part.remotePath}'),
+    );
     final request = http.Request('GET', url)..headers.addAll(_headers);
 
     final streamedResponse = await _client.send(request);
@@ -512,8 +591,11 @@ class NextcloudService {
   }
 
   /// Download a PDF part file to the local device
-  Future<File> downloadPart(PartFile part, String localDestinationPath,
-      {Function(double progress)? onProgress}) async {
+  Future<File> downloadPart(
+    PartFile part,
+    String localDestinationPath, {
+    Function(double progress)? onProgress,
+  }) async {
     final bytes = await downloadPartBytes(part, onProgress: onProgress);
     final file = File(localDestinationPath);
     await file.parent.create(recursive: true);
@@ -578,11 +660,16 @@ class NextcloudService {
 
           // Download and parse setlist JSON
           try {
-            final getUrl = resolveUrl(Uri.parse('${account.cleanServerUrl}$href'));
+            final getUrl = resolveUrl(
+              Uri.parse('${account.cleanServerUrl}$href'),
+            );
             final getRes = await _client.get(getUrl, headers: _headers);
             if (getRes.statusCode == 200) {
-              final jsonMap = jsonDecode(utf8.decode(getRes.bodyBytes)) as Map<String, dynamic>;
-              final s = Setlist.fromJson(jsonMap).copyWith(isSyncedWithCloud: true);
+              final jsonMap = jsonDecode(
+                utf8.decode(getRes.bodyBytes),
+              ) as Map<String, dynamic>;
+              final s = Setlist.fromJson(jsonMap)
+                  .copyWith(isSyncedWithCloud: true);
               setlistsById[s.id] = s;
             }
           } catch (_) {}
@@ -608,7 +695,9 @@ class NextcloudService {
       if (!ok) continue;
 
       final setlistFilePath = '$path/${setlist.id}.json';
-      final url = resolveUrl(Uri.parse('${account.webDavBaseUrl}$setlistFilePath'));
+      final url = resolveUrl(
+        Uri.parse('${account.webDavBaseUrl}$setlistFilePath'),
+      );
 
       try {
         final res = await _client.put(
@@ -633,11 +722,15 @@ class NextcloudService {
     bool anyDeleted = false;
     for (final path in _candidateSetlistPaths) {
       final setlistFilePath = '$path/$setlistId.json';
-      final url = resolveUrl(Uri.parse('${account.webDavBaseUrl}$setlistFilePath'));
+      final url = resolveUrl(
+        Uri.parse('${account.webDavBaseUrl}$setlistFilePath'),
+      );
 
       try {
         final res = await _client.delete(url, headers: _headers);
-        if (res.statusCode == 204 || res.statusCode == 200 || res.statusCode == 404) {
+        if (res.statusCode == 204 ||
+            res.statusCode == 200 ||
+            res.statusCode == 404) {
           anyDeleted = true;
         }
       } catch (_) {}
@@ -667,7 +760,9 @@ class NextcloudService {
   }
 
   /// Upload shared Konzertmeister gig-to-setlist assignments to Nextcloud
-  Future<bool> uploadKonzertmeisterAssignments(Map<String, String> assignments) async {
+  Future<bool> uploadKonzertmeisterAssignments(
+    Map<String, String> assignments,
+  ) async {
     final payload = {
       'version': 1,
       'updatedAt': DateTime.now().toIso8601String(),
@@ -692,7 +787,9 @@ class NextcloudService {
           },
           body: utf8.encode(content),
         );
-        if (res.statusCode == 201 || res.statusCode == 204 || res.statusCode == 200) {
+        if (res.statusCode == 201 ||
+            res.statusCode == 204 ||
+            res.statusCode == 200) {
           return true;
         }
       } catch (_) {}
@@ -703,18 +800,28 @@ class NextcloudService {
   /// Fetch shared club configuration (Konzertmeister URL, default settings) from Nextcloud
   Future<Map<String, dynamic>?> fetchClubConfig() async {
     for (final path in _candidateSetlistPaths) {
-      for (final fileName in ['club_config.json', 'konzertmeister_config.json']) {
+      for (final fileName in [
+        'club_config.json',
+        'konzertmeister_config.json',
+      ]) {
         final filePath = '$path/$fileName';
         final url = resolveUrl(Uri.parse('${account.webDavBaseUrl}$filePath'));
-        try {
-          final res = await _client.get(url, headers: _headers);
-          if (res.statusCode == 200) {
-            final decoded = jsonDecode(utf8.decode(res.bodyBytes));
-            if (decoded is Map<String, dynamic>) {
-              return decoded;
-            }
-          }
-        } catch (_) {}
+        final res = await _client.get(url, headers: _headers);
+        if (res.statusCode == 404) continue;
+        if (res.statusCode != 200) {
+          throw HttpException(
+            'Nextcloud returned HTTP ${res.statusCode} while fetching club configuration.',
+            uri: url,
+          );
+        }
+
+        final decoded = jsonDecode(utf8.decode(res.bodyBytes));
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException(
+            'Nextcloud club configuration must be a JSON object.',
+          );
+        }
+        return decoded;
       }
     }
     return null;
@@ -745,7 +852,9 @@ class NextcloudService {
           },
           body: utf8.encode(content),
         );
-        if (res.statusCode == 201 || res.statusCode == 204 || res.statusCode == 200) {
+        if (res.statusCode == 201 ||
+            res.statusCode == 204 ||
+            res.statusCode == 200) {
           return true;
         }
       } catch (_) {}
@@ -849,7 +958,11 @@ class NextcloudService {
   /// aus, und parallele Uploads legten dieselben Ordner mehrfach an und kamen
   /// sich in der Nextcloud in die Quere. Folgen mehrere Änderungen derselben
   /// Seite schnell aufeinander, wird nur der neueste Stand übertragen.
-  Future<bool> uploadPageAnnotations(String songId, String partId, PageAnnotations annotations) {
+  Future<bool> uploadPageAnnotations(
+    String songId,
+    String partId,
+    PageAnnotations annotations,
+  ) {
     final key = '$songId/${_annotationFileName(partId, annotations.pageIndex)}';
     _pendingAnnotations[key] = annotations;
 
@@ -858,7 +971,8 @@ class NextcloudService {
       // Ein früherer Durchlauf hat diesen Stand bereits mitgenommen.
       if (latest == null) return lastAnnotationUploadError == null;
       for (var attempt = 0; attempt < 2; attempt++) {
-        if (await _uploadPageAnnotationsOnce(songId, partId, latest)) return true;
+        if (await _uploadPageAnnotationsOnce(songId, partId, latest))
+          return true;
         await Future<void>.delayed(const Duration(milliseconds: 800));
       }
       return false;
@@ -867,7 +981,11 @@ class NextcloudService {
     return result;
   }
 
-  Future<bool> _uploadPageAnnotationsOnce(String songId, String partId, PageAnnotations annotations) async {
+  Future<bool> _uploadPageAnnotationsOnce(
+    String songId,
+    String partId,
+    PageAnnotations annotations,
+  ) async {
     final dirs = _annotationDirs(songId);
     final fileName = _annotationFileName(partId, annotations.pageIndex);
     final body = utf8.encode(jsonEncode(annotations.toJson()));
@@ -875,7 +993,9 @@ class NextcloudService {
     lastAnnotationUploadOffline = false;
 
     final order = <int>[
-      if (_writableAnnotationDir != null && _writableAnnotationDir! < dirs.length) _writableAnnotationDir!,
+      if (_writableAnnotationDir != null &&
+          _writableAnnotationDir! < dirs.length)
+        _writableAnnotationDir!,
       for (var i = 0; i < dirs.length; i++)
         if (i != _writableAnnotationDir) i,
     ];
@@ -889,7 +1009,8 @@ class NextcloudService {
           lastAnnotationUploadOffline = true;
           break; // ohne Netz hilft auch der andere Ablageort nicht
         }
-        error = 'Der Ordner „$dir“ ließ sich in der Nextcloud nicht anlegen (fehlt das Schreibrecht?).';
+        error =
+            'Der Ordner „$dir“ ließ sich in der Nextcloud nicht anlegen (fehlt das Schreibrecht?).';
         continue;
       }
       try {
@@ -905,7 +1026,8 @@ class NextcloudService {
           _writableAnnotationDir = index;
           return true;
         }
-        error = 'Die Nextcloud hat das Speichern in „$dir“ abgelehnt (Status ${res.statusCode}).';
+        error =
+            'Die Nextcloud hat das Speichern in „$dir“ abgelehnt (Status ${res.statusCode}).';
       } catch (e) {
         error = 'Keine Verbindung zur Nextcloud ($e).';
         lastAnnotationUploadOffline = true;
@@ -919,7 +1041,11 @@ class NextcloudService {
   ///
   /// Sieht an allen Ablageorten nach und nimmt die neueste Fassung – ein
   /// anderes Gerät kann die Notiz an einem anderen Ort abgelegt haben.
-  Future<PageAnnotations?> downloadPageAnnotations(String songId, String partId, int pageIndex) async {
+  Future<PageAnnotations?> downloadPageAnnotations(
+    String songId,
+    String partId,
+    int pageIndex,
+  ) async {
     final fileName = _annotationFileName(partId, pageIndex);
     PageAnnotations? newest;
     lastAnnotationDownloadFailed = false;
@@ -933,11 +1059,14 @@ class NextcloudService {
           if (res.statusCode != 404) lastAnnotationDownloadFailed = true;
           continue;
         }
-        final found = PageAnnotations.fromJson(jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>)
-            .copyWith(isSyncedWithCloud: true);
+        final found = PageAnnotations.fromJson(
+          jsonDecode(utf8.decode(res.bodyBytes)) as Map<String, dynamic>,
+        ).copyWith(isSyncedWithCloud: true);
         final foundTime = found.updatedAt;
         final newestTime = newest?.updatedAt;
-        if (newest == null || (foundTime != null && (newestTime == null || foundTime.isAfter(newestTime)))) {
+        if (newest == null ||
+            (foundTime != null &&
+                (newestTime == null || foundTime.isAfter(newestTime)))) {
           newest = found;
         }
       } catch (_) {
@@ -948,7 +1077,11 @@ class NextcloudService {
   }
 
   /// Delete a user's page annotations from Nextcloud (an allen Ablageorten)
-  Future<bool> deletePageAnnotations(String songId, String partId, int pageIndex) async {
+  Future<bool> deletePageAnnotations(
+    String songId,
+    String partId,
+    int pageIndex,
+  ) async {
     final fileName = _annotationFileName(partId, pageIndex);
     var allOk = true;
     for (final dir in _annotationDirs(songId)) {
