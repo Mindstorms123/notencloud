@@ -616,6 +616,102 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return baseUri;
   }
 
+  Future<String?> _askForSetupClubName(String initialValue) async {
+    final controller = TextEditingController(text: initialValue);
+    final value = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Vereinsnamen festlegen'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'Der Name wird in der Vereinskonfiguration gespeichert und erscheint auf dem Einrichtungs-PDF.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(labelText: 'Vereinsname'),
+              textCapitalization: TextCapitalization.words,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Abbrechen'),
+          ),
+          ElevatedButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, controller.text.trim()),
+            child: const Text('Speichern'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+
+    final clubName = value?.trim();
+    if (clubName == null) return null;
+    if (clubName.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bitte einen Vereinsnamen eingeben.')),
+        );
+      }
+      return null;
+    }
+    return clubName;
+  }
+
+  Future<String?> _resolveSetupClubName() async {
+    final service = NextcloudService(_account);
+    try {
+      var config = await service.fetchClubConfig() ?? <String, dynamic>{};
+      final configuredName = config['clubName'];
+      if (configuredName is String && configuredName.trim().isNotEmpty) {
+        await widget.storageService.applyClubConfig(config);
+        return configuredName.trim();
+      }
+
+      var clubName = kIsWeb
+          ? AppConfig.clubName.trim()
+          : widget.storageService.getSetupClubName().trim();
+      if (clubName.isEmpty) {
+        final enteredName = await _askForSetupClubName(clubName);
+        if (enteredName == null) return null;
+        clubName = enteredName;
+
+        config = await service.fetchClubConfig() ?? <String, dynamic>{};
+        final latestName = config['clubName'];
+        if (latestName is String && latestName.trim().isNotEmpty) {
+          await widget.storageService.applyClubConfig(config);
+          return latestName.trim();
+        }
+      }
+
+      config['clubName'] = clubName;
+      config.putIfAbsent('version', () => 1);
+      if (!await service.uploadClubConfig(config)) {
+        throw StateError('Nextcloud hat den Vereinsnamen nicht gespeichert.');
+      }
+      await widget.storageService.applyClubConfig(config);
+      return clubName;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppTheme.rose,
+            content: Text(
+              'Vereinsname konnte nicht gespeichert werden: $error',
+            ),
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
   Future<Uri?> _resolveWebAppBaseUrl() async {
     if (kIsWeb) {
       final uri = Uri.base;
@@ -751,7 +847,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (webAppBaseUrl == null || !mounted) return;
     final setupLink = _buildClubSetupLink(webAppBaseUrl);
-    final clubName = _setupClubName;
+    final clubName = await _resolveSetupClubName();
+    if (clubName == null || !mounted) return;
     final screenWidth = MediaQuery.sizeOf(context).width;
     final qrSize = (screenWidth * 0.68).clamp(220.0, 380.0);
 
